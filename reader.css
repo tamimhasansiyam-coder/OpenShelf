@@ -1,14 +1,78 @@
+
 *{box-sizing:border-box}
-html,body{margin:0;width:100%;height:100%;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#101827;color:#f3f4f6}
-.reader-top{height:auto;min-height:64px;display:flex;align-items:center;gap:16px;padding:10px 16px;background:#172235;border-bottom:1px solid #344155}
-.back,.source-link{color:#e7c77a;text-decoration:none;white-space:nowrap}
-.book-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:3px}
-.book-info strong{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html,body{
+  margin:0;width:100%;height:100%;
+  font-family:system-ui,-apple-system,Segoe UI,sans-serif;
+  background:#101827;color:#f3f4f6
+}
+body{overflow:hidden}
+.reader-top{
+  min-height:64px;display:flex;align-items:center;gap:16px;
+  padding:10px 16px;background:#172235;
+  border-bottom:1px solid #344155
+}
+.back,.source-link{
+  color:#e7c77a;text-decoration:none;white-space:nowrap
+}
+.book-info{
+  min-width:0;flex:1;display:flex;flex-direction:column;gap:3px
+}
+.book-info strong{
+  font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
 .book-info span{font-size:12px;color:#aab5c5}
-.reader-main{height:calc(100% - 64px);min-height:0;display:flex;flex-direction:column}
-.reader-status{padding:8px 14px;color:#c4ccd8;font-size:13px;background:#111c2c}
-.reader-frame{flex:1;min-height:0;background:#252b35}
-.reader-frame iframe{display:block;width:100%;height:100%;border:0;background:#fff}
-.reader-fallback{margin:auto;max-width:560px;padding:28px;text-align:center;line-height:1.6}
+.reader-main{
+  height:calc(100% - 64px);min-height:0;
+  display:flex;flex-direction:column
+}
+.reader-status{
+  padding:8px 14px;color:#c4ccd8;
+  font-size:13px;background:#111c2c
+}
+#pdfToolbar{
+  display:flex;align-items:center;justify-content:center;
+  flex-wrap:wrap;gap:8px;padding:9px;
+  background:#172235;border-bottom:1px solid #344155
+}
+#pdfToolbar[hidden]{display:none}
+#pdfToolbar button{
+  border:1px solid #526078;border-radius:7px;
+  background:#26364d;color:#fff;padding:8px 12px;
+  font-size:13px;cursor:pointer
+}
+#pdfToolbar button:disabled{opacity:.4;cursor:not-allowed}
+#pageInfo,#zoomLabel{
+  font-size:13px;color:#e7c77a;
+  min-width:55px;text-align:center
+}
+.reader-frame{
+  flex:1;min-height:0;overflow:auto;
+  background:#252b35;padding:18px;
+  display:flex;justify-content:center;align-items:flex-start
+}
+#pdfViewer{
+  display:flex;flex-direction:column;align-items:center;
+  gap:14px;width:100%
+}
+#pdfViewer canvas{
+  display:block;max-width:none;height:auto;
+  background:#fff;box-shadow:0 3px 18px #0006
+}
+.reader-attribution{
+  padding:7px;text-align:center;
+  font-size:11px;color:#aab5c5;
+  background:#111c2c;border-top:1px solid #344155
+}
+.reader-fallback{
+  margin:auto;max-width:560px;padding:28px;
+  text-align:center;line-height:1.6
+}
 .reader-fallback a{color:#e7c77a}
-@media(max-width:520px){.reader-top{gap:9px;padding:9px}.book-info strong{font-size:13px}.source-link{font-size:13px}.back{font-size:13px}}
+@media(max-width:520px){
+  .reader-top{gap:9px;padding:9px}
+  .book-info strong{font-size:13px}
+  .source-link,.back{font-size:12px}
+  .reader-frame{padding:8px}
+  #pdfToolbar{gap:5px;padding:7px}
+  #pdfToolbar button{padding:8px 9px;font-size:12px}
+}
