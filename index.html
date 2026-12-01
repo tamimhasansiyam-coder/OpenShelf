@@ -1,22 +1,116 @@
 <!doctype html>
-<html lang="en">
+<html lang="bn">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#101827"><meta name="description" content="OpenShelf — discover and read books from open digital libraries.">
-<link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="styles.css">
-<title>OpenShelf — Open Digital Library</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171b20">
+  <meta name="description" content="বাংলা ও ইংরেজি বই খুঁজুন, পড়ুন এবং নিজের শেলফে সংরক্ষণ করুন।">
+  <title>OpenShelf — বই খুঁজুন, পড়ুন</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
-<header class="top"><a class="brand" href="#"><span class="mark">O</span><span>OpenShelf<small>OPEN DIGITAL LIBRARY</small></span></a><button id="installBtn" class="ghost" hidden>Install</button></header>
-<main>
-<section class="hero"><p class="eyebrow">ONE SEARCH · MANY LIBRARIES</p><h1>Your next book<br><em>is out there.</em></h1><p class="sub">Discover books across open digital libraries. Read online or save eligible files for offline reading.</p>
-<form id="searchForm"><input id="query" type="search" placeholder="Search title, author, subject…" autocomplete="off" required><button>Search <span>↗</span></button></form>
-<div class="sources"><span>SEARCHING</span><b>Internet Archive</b><b>Open Library</b><b>Project Gutenberg</b><b>Google Books</b></div></section>
-<section class="toolbar"><div><h2 id="resultsTitle">Discover books</h2><p id="status">Search across multiple catalogs.</p></div><select id="language"><option value="">All languages</option><option value="eng">English</option><option value="ben">Bengali</option></select></section>
-<section id="results" class="grid"><article class="welcome"><div class="bookshape">BOOKS</div><h3>A library without walls.</h3><p>Search for a book to see matching records from connected sources.</p></article></section>
-<section class="shelf"><div><h2>My Shelf</h2><p>Bookmarks and offline files stay on this device.</p></div><div id="shelf" class="shelfitems"><p class="muted">No saved books yet.</p></div></section>
-</main>
-<footer><span>OpenShelf · Free & open source</span><span>Respecting access rights and source licenses.</span></footer>
-<dialog id="details"><button class="close" id="closeDialog">×</button><div id="detailBody"></div></dialog>
-<script src="app.js"></script>
-</body></html>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="OpenShelf home" data-tab-link="search">
+      <span class="brand-mark" aria-hidden="true">O</span>
+      <span><strong>OpenShelf</strong><small data-i18n="brandSub">সবার জন্য ডিজিটাল লাইব্রেরি</small></span>
+    </a>
+    <div class="top-actions">
+      <button id="installBtn" class="quiet-button" hidden data-i18n="install">ইনস্টল</button>
+      <select id="uiLanguage" class="language-select" aria-label="Interface language">
+        <option value="bn">বাংলা</option><option value="en">English</option>
+      </select>
+    </div>
+  </header>
+
+  <main>
+    <section id="searchPanel" class="panel active-panel">
+      <div class="search-intro">
+        <h1 data-i18n="headline">বই খুঁজুন, এখানেই পড়ুন</h1>
+        <p data-i18n="subhead">বাংলা ও ইংরেজি বই—এক জায়গায়, বিভিন্ন ডিজিটাল লাইব্রেরি থেকে।</p>
+      </div>
+
+      <form id="searchForm" class="search-form">
+        <label class="sr-only" for="query" data-i18n="searchLabel">বই, লেখক বা বিষয় লিখুন</label>
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input id="query" name="query" type="search" autocomplete="off"
+          placeholder="বই, লেখক বা বিষয় লিখুন" data-i18n-placeholder="placeholder">
+        <button class="search-button" type="submit"><span aria-hidden="true">⌕</span><span data-i18n="search">খুঁজুন</span></button>
+      </form>
+
+      <div class="source-toolbar">
+        <span class="toolbar-label" data-i18n="sources">সার্চ সোর্স</span>
+        <div id="sourceChips" class="source-chips">
+          <button type="button" class="source-chip active" data-source="Internet Archive">Internet Archive <b id="count-Internet-Archive">—</b></button>
+          <button type="button" class="source-chip active" data-source="Open Library">Open Library <b id="count-Open-Library">—</b></button>
+          <button type="button" class="source-chip active" data-source="Project Gutenberg">Gutenberg <b id="count-Project-Gutenberg">—</b></button>
+          <button type="button" class="source-chip active" data-source="Google Books">Google Books <b id="count-Google-Books">—</b></button>
+          <button type="button" class="source-chip active" data-source="বাংলা উইকিসংকলন">উইকিসংকলন <b id="count-Wikisource">—</b></button>
+        </div>
+      </div>
+
+      <section class="results-section" aria-live="polite">
+        <div class="section-heading">
+          <div><h2 data-i18n="results">বইয়ের ফলাফল</h2><p id="status" class="status" data-i18n="startSearch">বইয়ের নাম বা লেখক লিখে সার্চ করুন।</p></div>
+          <span id="languageHint" class="language-hint">বাংলা</span>
+        </div>
+        <div id="results" class="book-grid">
+          <div class="empty-state"><span class="empty-icon">⌕</span><p data-i18n="emptySearch">আপনার পছন্দের বইটি খুঁজে দেখুন।</p></div>
+        </div>
+      </section>
+    </section>
+
+    <section id="shelfPanel" class="panel">
+      <div class="section-heading"><div><h1 data-i18n="myShelf">আমার শেলফ</h1><p class="status" data-i18n="shelfSub">আপনার সংরক্ষিত বইগুলো এখানে থাকবে।</p></div></div>
+      <div id="shelf" class="book-grid"></div>
+    </section>
+
+    <section id="settingsPanel" class="panel">
+      <div class="section-heading"><div><h1 data-i18n="settings">সেটিংস</h1><p class="status" data-i18n="settingsSub">OpenShelf ব্যবহারের পছন্দ ঠিক করুন।</p></div></div>
+      <article class="settings-card">
+        <div><h3 data-i18n="languageSetting">ইন্টারফেসের ভাষা</h3><p data-i18n="languageDesc">বাংলা অথবা ইংরেজি বেছে নিন।</p></div>
+        <select id="settingsLanguage" class="language-select"><option value="bn">বাংলা</option><option value="en">English</option></select>
+      </article>
+      <article class="settings-card">
+        <div><h3 data-i18n="storageTitle">স্থানীয় সংরক্ষণ</h3><p data-i18n="storageDesc">বুকমার্ক এই ডিভাইসেই থাকে। বইয়ের ফাইল স্বয়ংক্রিয়ভাবে ডাউনলোড হয় না।</p></div>
+        <button id="clearShelf" class="outline-button" data-i18n="clearShelf">শেলফ খালি করুন</button>
+      </article>
+      <p class="rights-note" data-i18n="rightsNote">বইয়ের পূর্ণপাঠ, ধার নেওয়া ও ডাউনলোডের সুযোগ সংশ্লিষ্ট উৎসের অনুমতি ও নিয়মের ওপর নির্ভর করে।</p>
+    </section>
+
+    <section id="readerPanel" class="panel reader-panel">
+      <div class="reader-toolbar">
+        <button id="backToSearch" class="outline-button">← <span data-i18n="back">ফিরে যান</span></button>
+        <div class="reader-actions">
+          <button id="readerFontDown" class="icon-button" aria-label="Decrease text size">A−</button>
+          <button id="readerFontUp" class="icon-button" aria-label="Increase text size">A+</button>
+          <button id="readerFullscreen" class="icon-button" data-i18n="fullscreen">পূর্ণপর্দা</button>
+        </div>
+      </div>
+      <div class="reader-heading"><span id="readerSource" class="source-badge"></span><h1 id="readerTitle"></h1><p id="readerAuthor"></p></div>
+      <div id="readerContent" class="reader-content"></div>
+      <div id="readerFallback" class="reader-fallback" hidden>
+        <p data-i18n="readerFallback">এই উৎসের পাঠক এমবেড করা সমর্থন করে না। উৎসের অনুমোদিত পাঠক খুলুন।</p>
+        <a id="readerSourceLink" class="primary-link" target="_blank" rel="noopener noreferrer" data-i18n="openSource">মূল উৎসে পড়ুন ↗</a>
+      </div>
+      <div class="reader-footer"><span id="readingProgress"> </span><a id="readerRecordLink" target="_blank" rel="noopener noreferrer" data-i18n="sourceRecord">উৎসের বইয়ের পৃষ্ঠা</a></div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Main navigation">
+    <button class="nav-item active" data-tab="search"><span>⌕</span><small data-i18n="searchTab">সার্চ</small></button>
+    <button class="nav-item" data-tab="shelf"><span>▤</span><small data-i18n="shelfTab">আমার শেলফ</small></button>
+    <button class="nav-item" data-tab="settings"><span>⚙</span><small data-i18n="settingsTab">সেটিংস</small></button>
+  </nav>
+
+  <dialog id="details" class="details-dialog">
+    <button id="closeDialog" class="dialog-close" aria-label="Close">×</button>
+    <div id="detailBody"></div>
+  </dialog>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="./app.js"></script>
+</body>
+</html>

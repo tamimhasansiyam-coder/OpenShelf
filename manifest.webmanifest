@@ -1,10 +1,10 @@
 {
-  "name": "OpenShelf \u2014 Open Digital Library",
+  "name": "OpenShelf — Open Digital Library",
   "short_name": "OpenShelf",
+  "description": "বাংলা ও ইংরেজি বই খুঁজুন ও পড়ুন",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#0b1220",
-  "theme_color": "#101827",
-  "description": "Discover books across open digital libraries.",
+  "background_color": "#171b20",
+  "theme_color": "#171b20",
   "icons": []
 }
