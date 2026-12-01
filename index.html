@@ -1,22 +1,113 @@
+
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#101827"><meta name="description" content="OpenShelf — discover and read books from open digital libraries.">
-<link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="styles.css">
-<title>OpenShelf — Open Digital Library</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="OpenShelf — discover and read books from open digital libraries.">
+
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./styles.css?v=4">
+
+  <title>OpenShelf — Open Digital Library</title>
 </head>
+
 <body>
-<header class="top"><a class="brand" href="#"><span class="mark">O</span><span>OpenShelf<small>OPEN DIGITAL LIBRARY</small></span></a><button id="installBtn" class="ghost" hidden>Install</button></header>
-<main>
-<section class="hero"><p class="eyebrow">ONE SEARCH · MANY LIBRARIES</p><h1>Your next book<br><em>is out there.</em></h1><p class="sub">Discover books across open digital libraries. Read online or save eligible files for offline reading.</p>
-<form id="searchForm"><input id="query" type="search" placeholder="Search title, author, subject…" autocomplete="off" required><button type="submit">Search <span>⌕</span></button></form>
-</section>
-<section class="toolbar"><div><h2 id="resultsTitle">Discover books</h2><p id="status">Search across multiple catalogs.</p></div><select id="language"><option value="">All languages</option><option value="eng">English</option><option value="ben">Bengali</option></select></section>
-<section id="results" class="grid"><article class="welcome"><div class="bookshape">BOOKS</div><h3>A library without walls.</h3><p>Search for a book to see matching records from connected sources.</p></article></section>
-<section class="shelf"><div><h2>My Shelf</h2><p>Bookmarks and offline files stay on this device.</p></div><div id="shelf" class="shelfitems"><p class="muted">No saved books yet.</p></div></section>
-</main>
-<footer><span>OpenShelf · Free & open source</span><span>Respecting access rights and source licenses.</span></footer>
-<dialog id="details"><button class="close" id="closeDialog">×</button><div id="detailBody"></div></dialog>
-<script src="./app.js?v=3"></script>
-</body></html>
+
+  <header class="top">
+    <a class="brand" href="./">
+      <span class="mark">O</span>
+      <span>
+        OpenShelf
+        <small>OPEN DIGITAL LIBRARY</small>
+      </span>
+    </a>
+
+    <button id="installBtn" class="ghost" hidden>
+      Install
+    </button>
+  </header>
+
+  <main>
+
+    <section class="hero">
+      <p class="eyebrow">ONE SEARCH · MANY LIBRARIES</p>
+
+      <h1>
+        Your next book<br>
+        <em>is out there.</em>
+      </h1>
+
+      <p class="sub">
+        Discover books across open digital libraries.
+        Read online or save eligible files for offline reading.
+      </p>
+
+      <form id="searchForm">
+        <input
+          id="query"
+          type="search"
+          placeholder="Search title, author, subject…"
+          autocomplete="off"
+          required
+        >
+
+        <button type="submit">
+          Search <span>⌕</span>
+        </button>
+      </form>
+    </section>
+
+    <section class="toolbar">
+      <div>
+        <h2 id="resultsTitle">Discover books</h2>
+        <p id="status">Search across multiple catalogs.</p>
+      </div>
+
+      <select id="language">
+        <option value="">All languages</option>
+        <option value="eng">English</option>
+        <option value="ben">Bengali</option>
+      </select>
+    </section>
+
+    <section id="results" class="grid">
+      <article class="welcome">
+        <div class="bookshape">BOOKS</div>
+        <h3>A library without walls.</h3>
+        <p>
+          Search for a book to see matching records
+          from connected sources.
+        </p>
+      </article>
+    </section>
+
+    <section class="shelf">
+      <div>
+        <h2>My Shelf</h2>
+        <p>Bookmarks and offline files stay on this device.</p>
+      </div>
+
+      <div id="shelf" class="shelfitems">
+        <p class="muted">No saved books yet.</p>
+      </div>
+    </section>
+
+  </main>
+
+  <footer>
+    <span>OpenShelf · Free & open source</span>
+    <span>Respecting access rights and source licenses.</span>
+  </footer>
+
+  <dialog id="details">
+    <button class="close" id="closeDialog" type="button">×</button>
+    <div id="detailBody"></div>
+  </dialog>
+
+  <script src="./app.js?v=4" defer></script>
+
+</body>
+</html>
