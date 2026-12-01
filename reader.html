@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <title>OpenShelf Reader</title>
+  <link rel="stylesheet" href="./reader.css">
+</head>
+<body>
+  <header class="reader-top">
+    <button id="backBtn" class="tool-btn" aria-label="Back to OpenShelf">←</button>
+    <div class="reader-heading">
+      <strong id="bookTitle">OpenShelf Reader</strong>
+      <small id="bookSource">PDF Reader</small>
+    </div>
+    <a id="sourceLink" class="tool-btn source-link" target="_blank" rel="noopener">Source</a>
+  </header>
+
+  <nav class="reader-toolbar" aria-label="PDF controls">
+    <button id="prevPage" class="tool-btn" disabled>‹</button>
+    <span class="page-counter"><input id="pageNumber" type="number" min="1" value="1"> / <span id="pageCount">—</span></span>
+    <button id="nextPage" class="tool-btn" disabled>›</button>
+    <span class="toolbar-spacer"></span>
+    <button id="zoomOut" class="tool-btn" aria-label="Zoom out">−</button>
+    <span id="zoomLabel">100%</span>
+    <button id="zoomIn" class="tool-btn" aria-label="Zoom in">+</button>
+    <button id="fullScreen" class="tool-btn" aria-label="Full screen">⛶</button>
+  </nav>
+
+  <main id="readerStage">
+    <div id="loadingState" class="state">
+      <div class="spinner"></div>
+      <p>PDF লোড হচ্ছে…</p>
+    </div>
+    <div id="errorState" class="state" hidden>
+      <h2>PDF খোলা যায়নি</h2>
+      <p id="errorMessage">এই ফাইলটি ব্রাউজারে পড়া যাচ্ছে না।</p>
+      <p>সম্ভবত উৎসটি cross-origin access (CORS) অনুমতি দেয় না, ফাইলটি সরানো হয়েছে, অথবা প্রবেশাধিকার সীমাবদ্ধ।</p>
+      <a id="errorSourceLink" target="_blank" rel="noopener">Source record খুলুন</a>
+    </div>
+    <canvas id="pdfCanvas"></canvas>
+  </main>
+
+  <footer class="reader-footer">
+    <span>OpenShelf · PDF Reader</span>
+    <span>পৃষ্ঠা বদলাতে ‹ › ব্যবহার করুন</span>
+  </footer>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="./reader.js"></script>
+</body>
+</html>
