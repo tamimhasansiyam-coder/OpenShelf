@@ -30,6 +30,7 @@
     $("sourceLink").href = sourceUrl;
     $("sourceLink").hidden = false;
     $("fallbackLink").href = sourceUrl;
+    $("fallbackLink").hidden = false;
   } else {
     $("sourceLink").hidden = true;
     $("fallbackLink").hidden = true;
@@ -46,6 +47,7 @@
 
   function saveProgress() {
     if (!url) return;
+
     try {
       localStorage.setItem(
         "openshelf-progress:" + url,
@@ -56,10 +58,12 @@
 
   function loadProgress() {
     if (!url) return 1;
+
     try {
       const saved = Number(
         localStorage.getItem("openshelf-progress:" + url)
       );
+
       return Number.isInteger(saved) && saved > 0 ? saved : 1;
     } catch (_) {
       return 1;
@@ -147,6 +151,50 @@
     }
   }
 
+  function isAllowedPdfUrl(parsed) {
+    if (parsed.protocol !== "https:") return false;
+
+    const host = parsed.hostname.toLowerCase();
+
+    const isArchive =
+      host === "archive.org" ||
+      host.endsWith(".archive.org");
+
+    const isGutenberg =
+      host === "gutenberg.org" ||
+      host.endsWith(".gutenberg.org");
+
+    const isOurProxy =
+      host === "openshelf-pdf-proxydfa.tamimhasansiyam.workers.dev" &&
+      parsed.pathname === "/";
+
+    if (isArchive || isGutenberg) {
+      return true;
+    }
+
+    if (isOurProxy) {
+      const original = parsed.searchParams.get("url");
+
+      if (!original) return false;
+
+      try {
+        const originalUrl = new URL(original);
+        const originalHost = originalUrl.hostname.toLowerCase();
+
+        return (
+          originalUrl.protocol === "https:" &&
+          (originalHost === "archive.org" ||
+            originalHost.endsWith(".archive.org")) &&
+          originalUrl.pathname.toLowerCase().endsWith(".pdf")
+        );
+      } catch (_) {
+        return false;
+      }
+    }
+
+    return false;
+  }
+
   async function startPdf() {
     if (mode !== "pdf" || !url) {
       showFallback("এই বইটির সরাসরি PDF লিংক পাওয়া যায়নি।");
@@ -162,15 +210,7 @@
       return;
     }
 
-    const host = parsed.hostname;
-
-    const allowed =
-      host === "archive.org" ||
-      host.endsWith(".archive.org") ||
-      host === "gutenberg.org" ||
-      host.endsWith(".gutenberg.org");
-
-    if (parsed.protocol !== "https:" || !allowed) {
+    if (!isAllowedPdfUrl(parsed)) {
       showFallback("নিরাপত্তার কারণে এই PDF লিংকটি খোলা হয়নি।");
       return;
     }
@@ -215,7 +255,7 @@
         String(error.message || "").toLowerCase().includes("cors")
       ) {
         message =
-          "উৎস থেকে PDF সরাসরি লোড করা যাচ্ছে না। সার্ভারের CORS অনুমতি প্রয়োজন হতে পারে।";
+          "উৎস থেকে PDF লোড করা যাচ্ছে না। Proxy বা উৎসের সংযোগ পরীক্ষা প্রয়োজন হতে পারে।";
       }
 
       showFallback(message);
