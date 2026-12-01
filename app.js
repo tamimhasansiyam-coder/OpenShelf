@@ -1,9 +1,11 @@
 
-const $ = (s) => document.querySelector(s);
+const $ = (selector) => document.querySelector(selector);
+
 const results = $("#results");
 const statusEl = $("#status");
 const dialog = $("#details");
-
+const searchForm = $("#searchForm");
+const queryInput = $("#query");
 const PDF_PROXY =
   "https://openshelf-pdf-proxydfa.tamimhasansiyam.workers.dev/";
 
@@ -11,170 +13,310 @@ let deferredPrompt = null;
 let current = [];
 let searchSequence = 0;
 
-window.addEventListener("beforeinstallprompt", (e) => {
-  e.preventDefault();
-  deferredPrompt = e;
-  $("#installBtn").hidden = false;
-});
-
-$("#installBtn").onclick = async () => {
-  if (deferredPrompt) {
-    await deferredPrompt.prompt();
-    deferredPrompt = null;
-  }
-};
-
-const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;",
-  '"': "&quot;", "'": "&#39;"
-}[c]));
-
-function normalize(source, items) {
-  return items.map((x) => ({ ...x, source }));
+if (!results || !statusEl || !searchForm || !queryInput) {
+  console.error("OpenShelf: Required HTML elements are missing.");
 }
 
-async function json(url, timeoutMs = 12000) {
+// ------------------------------
+// INSTALL APP
+// ------------------------------
+
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  deferredPrompt = event;
+
+  const installButton = $("#installBtn");
+  if (installButton) installButton.hidden = false;
+});
+
+const installButton = $("#installBtn");
+
+if (installButton) {
+  installButton.addEventListener("click", async () => {
+    if (!deferredPrompt) return;
+
+    await deferredPrompt.prompt();
+    deferredPrompt = null;
+    installButton.hidden = true;
+  });
+}
+
+// ------------------------------
+// HELPERS
+// ------------------------------
+
+const esc = (value) =>
+  String(value || "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  }[char]));
+
+function normalize(source, items) {
+  return items.map((item) => ({
+    ...item,
+    source
+  }));
+}
+
+async function json(url, timeoutMs = 15000) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  const timer = setTimeout(() => {
+    controller.abort();
+  }, timeoutMs);
 
   try {
-    const response = await fetch(url, { signal: controller.signal });
-    if (!response.ok) throw new Error("HTTP " + response.status);
+    const response = await fetch(url, {
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      throw new Error("HTTP " + response.status);
+    }
+
     return await response.json();
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function searchArchive(q) {
-  const url = "https://archive.org/advancedsearch.php?q=" +
-    encodeURIComponent("(" + q + ") AND mediatype:(texts)") +
-    "&fl[]=identifier,title,creator,year,description&rows=20&page=1&output=json";
+// ------------------------------
+// INTERNET ARCHIVE SEARCH
+// ------------------------------
+
+async function searchArchive(query) {
+  const url =
+    "https://archive.org/advancedsearch.php?q=" +
+    encodeURIComponent(
+      "(" + query + ") AND mediatype:(texts)"
+    ) +
+    "&fl[]=identifier,title,creator,year,description" +
+    "&rows=20&page=1&output=json";
 
   const data = await json(url);
 
-  return normalize("Internet Archive", (data.response?.docs || []).map((x) => ({
-    title: x.title,
-    author: Array.isArray(x.creator) ? x.creator.join(", ") : x.creator,
-    year: x.year,
-    id: x.identifier,
-    description: x.description,
-    link: "https://archive.org/details/" + encodeURIComponent(x.identifier),
-    archiveId: x.identifier,
-    cover: "https://archive.org/services/img/" + encodeURIComponent(x.identifier)
-  })));
+  return normalize(
+    "Internet Archive",
+    (data.response?.docs || []).map((item) => ({
+      title: item.title,
+      author: Array.isArray(item.creator)
+        ? item.creator.join(", ")
+        : item.creator,
+      year: item.year,
+      id: item.identifier,
+      description: item.description,
+      link:
+        "https://archive.org/details/" +
+        encodeURIComponent(item.identifier),
+      archiveId: item.identifier,
+      cover:
+        "https://archive.org/services/img/" +
+        encodeURIComponent(item.identifier)
+    }))
+  );
 }
 
-async function searchOpen(q) {
-  const data = await json(
+// ------------------------------
+// OPEN LIBRARY SEARCH
+// ------------------------------
+
+async function searchOpen(query) {
+  const url =
     "https://openlibrary.org/search.json?q=" +
-    encodeURIComponent(q) + "&limit=20"
-  );
+    encodeURIComponent(query) +
+    "&limit=20";
 
-  return normalize("Open Library", (data.docs || []).map((x) => ({
-    title: x.title,
-    author: (x.author_name || []).slice(0, 2).join(", "),
-    year: x.first_publish_year,
-    id: x.key,
-    archiveId: x.ia?.[0] || "",
-    cover: x.cover_i
-      ? "https://covers.openlibrary.org/b/id/" + x.cover_i + "-M.jpg"
-      : null,
-    link: "https://openlibrary.org" + x.key,
-    description: "Open Library catalog record"
-  })));
+  const data = await json(url);
+
+  return normalize(
+    "Open Library",
+    (data.docs || []).map((item) => ({
+      title: item.title,
+      author: (item.author_name || [])
+        .slice(0, 2)
+        .join(", "),
+      year: item.first_publish_year,
+      id: item.key,
+      archiveId: item.ia?.[0] || "",
+      cover: item.cover_i
+        ? "https://covers.openlibrary.org/b/id/" +
+          item.cover_i +
+          "-M.jpg"
+        : null,
+      link: "https://openlibrary.org" + item.key,
+      description: "Open Library catalog record"
+    }))
+  );
 }
 
-async function searchGutenberg(q) {
-  const data = await json(
-    "https://gutendex.com/books/?search=" + encodeURIComponent(q)
-  );
+// ------------------------------
+// PROJECT GUTENBERG SEARCH
+// ------------------------------
 
-  return normalize("Project Gutenberg", (data.results || []).map((x) => ({
-    title: x.title,
-    author: (x.authors || []).map((a) => a.name).join(", "),
-    year: "",
-    id: x.id,
-    cover: x.formats?.["image/jpeg"],
-    link: "https://www.gutenberg.org/ebooks/" + x.id,
-    pdfUrl: x.formats?.["application/pdf"] || "",
-    webReader: x.formats?.["text/html; charset=utf-8"] ||
-      x.formats?.["text/html"] || "",
-    download: x.formats?.["application/epub+zip"] || "",
-    description: "Public-domain catalog record"
-  })));
+async function searchGutenberg(query) {
+  const url =
+    "https://gutendex.com/books/?search=" +
+    encodeURIComponent(query);
+
+  const data = await json(url);
+
+  return normalize(
+    "Project Gutenberg",
+    (data.results || []).map((item) => ({
+      title: item.title,
+      author: (item.authors || [])
+        .map((author) => author.name)
+        .join(", "),
+      year: "",
+      id: item.id,
+      cover: item.formats?.["image/jpeg"] || null,
+      link:
+        "https://www.gutenberg.org/ebooks/" +
+        item.id,
+      pdfUrl: item.formats?.["application/pdf"] || "",
+      webReader:
+        item.formats?.["text/html; charset=utf-8"] ||
+        item.formats?.["text/html"] ||
+        "",
+      download:
+        item.formats?.["application/epub+zip"] || "",
+      description: "Public-domain catalog record"
+    }))
+  );
 }
 
-async function searchGoogle(q) {
-  const data = await json(
+// ------------------------------
+// GOOGLE BOOKS SEARCH
+// ------------------------------
+
+async function searchGoogle(query) {
+  const url =
     "https://www.googleapis.com/books/v1/volumes?q=" +
-    encodeURIComponent(q) + "&maxResults=20"
-  );
+    encodeURIComponent(query) +
+    "&maxResults=20";
 
-  return normalize("Google Books", (data.items || []).map((x) => ({
-    title: x.volumeInfo?.title,
-    author: (x.volumeInfo?.authors || []).join(", "),
-    year: x.volumeInfo?.publishedDate,
-    id: x.id,
-    cover: x.volumeInfo?.imageLinks?.thumbnail,
-    link: x.volumeInfo?.infoLink,
-    googleId: x.id,
-    description: x.volumeInfo?.description,
-    access: x.accessInfo?.viewability
-  })));
+  const data = await json(url);
+
+  return normalize(
+    "Google Books",
+    (data.items || []).map((item) => ({
+      title: item.volumeInfo?.title,
+      author: (item.volumeInfo?.authors || []).join(", "),
+      year: item.volumeInfo?.publishedDate,
+      id: item.id,
+      cover:
+        item.volumeInfo?.imageLinks?.thumbnail || null,
+      link: item.volumeInfo?.infoLink || "",
+      googleId: item.id,
+      description: item.volumeInfo?.description,
+      access: item.accessInfo?.viewability
+    }))
+  );
 }
+
+// ------------------------------
+// BOOK CARDS
+// ------------------------------
 
 function card(book, index) {
-  return `<article class="card">
-    <button class="cover cover-button" type="button"
-      data-open="${index}" aria-label="Open ${esc(book.title)}">
-      ${book.cover
-        ? `<img loading="lazy" src="${esc(book.cover)}" alt="">`
-        : "OPEN"}
-    </button>
-    <h3>${esc(book.title || "Untitled")}</h3>
-    <p class="author">${esc(book.author || "Author unavailable")}</p>
-    <p class="meta">${esc(book.year || "Publication year unknown")}</p>
-    <div class="actions">
-      <button class="primary" type="button" data-open="${index}">View options</button>
-      <button type="button" data-save="${index}">♡ Save</button>
-    </div>
-  </article>`;
+  return `
+    <article class="card">
+
+      <button
+        class="cover cover-button"
+        type="button"
+        data-open="${index}"
+        aria-label="Open ${esc(book.title)}"
+      >
+        ${
+          book.cover
+            ? `<img loading="lazy" src="${esc(book.cover)}" alt="">`
+            : "OPEN"
+        }
+      </button>
+
+      <h3>${esc(book.title || "Untitled")}</h3>
+
+      <p class="author">
+        ${esc(book.author || "Author unavailable")}
+      </p>
+
+      <p class="meta">
+        ${esc(book.year || "Publication year unknown")}
+      </p>
+
+      <div class="actions">
+        <button
+          class="primary"
+          type="button"
+          data-open="${index}"
+        >
+          View options
+        </button>
+
+        <button
+          type="button"
+          data-save="${index}"
+        >
+          ♡ Save
+        </button>
+      </div>
+
+    </article>
+  `;
 }
 
 function render(items) {
+  if (!results) return;
+
   current = items;
 
   results.innerHTML = items.length
     ? items.map(card).join("")
     : '<article class="welcome">No results found.</article>';
 
-  results.querySelectorAll("[data-open]").forEach((b) => {
-    b.onclick = () => show(current[Number(b.dataset.open)]);
+  results.querySelectorAll("[data-open]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const book = current[Number(button.dataset.open)];
+      if (book) show(book);
+    });
   });
 
-  results.querySelectorAll("[data-save]").forEach((b) => {
-    b.onclick = () => save(current[Number(b.dataset.save)]);
+  results.querySelectorAll("[data-save]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const book = current[Number(button.dataset.save)];
+      if (book) save(book);
+    });
   });
 }
+
+// ------------------------------
+// FIND INTERNET ARCHIVE PDF
+// ------------------------------
 
 async function findArchivePdf(identifier) {
   if (!/^[a-zA-Z0-9._-]+$/.test(identifier)) {
     throw new Error("Invalid archive identifier");
   }
 
-  const data = await json(
-    "https://archive.org/metadata/" + encodeURIComponent(identifier),
-    20000
-  );
+  const url =
+    "https://archive.org/metadata/" +
+    encodeURIComponent(identifier);
+
+  const data = await json(url, 20000);
 
   const metadata = data.metadata || {};
 
   const restricted =
     metadata["access-restricted-item"] ||
     metadata.is_dark === "true" ||
-    (Array.isArray(metadata.collection) &&
-      metadata.collection.includes("inlibrary"));
+    (
+      Array.isArray(metadata.collection) &&
+      metadata.collection.includes("inlibrary")
+    );
 
   if (restricted) {
     throw new Error("Restricted item");
@@ -198,16 +340,28 @@ async function findArchivePdf(identifier) {
     throw new Error("No accessible PDF found");
   }
 
-  return "https://archive.org/download/" +
-    encodeURIComponent(identifier) + "/" +
-    encodeURIComponent(pdf.name);
+  return (
+    "https://archive.org/download/" +
+    encodeURIComponent(identifier) +
+    "/" +
+    encodeURIComponent(pdf.name)
+  );
 }
+
+// ------------------------------
+// CLOUDFLARE PDF PROXY
+// ------------------------------
 
 function createProxyUrl(originalUrl) {
   const proxy = new URL(PDF_PROXY);
   proxy.searchParams.set("url", originalUrl);
+
   return proxy.toString();
 }
+
+// ------------------------------
+// OPEN BOOK IN OPENSHELF READER
+// ------------------------------
 
 async function openReader(book) {
   const button = $("#openReaderButton");
@@ -236,34 +390,39 @@ async function openReader(book) {
       throw new Error("Unsafe PDF URL");
     }
 
+    const host = parsed.hostname.toLowerCase();
+
     const isArchive =
-      parsed.hostname === "archive.org" ||
-      parsed.hostname.endsWith(".archive.org");
+      host === "archive.org" ||
+      host.endsWith(".archive.org");
 
     const isGutenberg =
-      parsed.hostname === "gutenberg.org" ||
-      parsed.hostname.endsWith(".gutenberg.org") ||
-      parsed.hostname === "www.gutenberg.org";
+      host === "gutenberg.org" ||
+      host.endsWith(".gutenberg.org");
 
     if (!isArchive && !isGutenberg) {
       throw new Error("Unsupported PDF host");
     }
 
-    // Internet Archive PDFs go through our Cloudflare Worker.
-    // Gutenberg PDFs use their original public PDF URL.
     const readerUrl = isArchive
       ? createProxyUrl(pdfUrl)
       : pdfUrl;
+
+    const sourceUrl = book.archiveId
+      ? "https://archive.org/details/" +
+        encodeURIComponent(book.archiveId)
+      : book.link || "";
 
     const params = new URLSearchParams({
       mode: "pdf",
       title: book.title || "OpenShelf Reader",
       url: readerUrl,
       source: pdfSource,
-      sourceUrl: book.link || ""
+      sourceUrl: sourceUrl
     });
 
-    window.location.href = "./reader.html?" + params.toString();
+    window.location.href =
+      "./reader.html?" + params.toString();
 
   } catch (error) {
     console.warn("PDF unavailable:", error);
@@ -280,45 +439,113 @@ async function openReader(book) {
   }
 }
 
+// ------------------------------
+// BOOK DETAILS
+// ------------------------------
+
 function show(book) {
-  $("#detailBody").innerHTML = `
-    ${book.cover
-      ? `<img class="detailcover" src="${esc(book.cover)}" alt="">`
-      : ""}
-    <h2>${esc(book.title)}</h2>
-    <p>${esc(book.author || "Author unavailable")} · ${esc(book.year || "")}</p>
-    <p>${esc((book.description || "No description available.").slice(0, 700))}</p>
+  const detailBody = $("#detailBody");
+
+  if (!detailBody || !dialog) {
+    console.error("OpenShelf: Details dialog is missing.");
+    return;
+  }
+
+  detailBody.innerHTML = `
+    ${
+      book.cover
+        ? `<img class="detailcover" src="${esc(book.cover)}" alt="">`
+        : ""
+    }
+
+    <h2>${esc(book.title || "Untitled")}</h2>
+
+    <p>
+      ${esc(book.author || "Author unavailable")}
+      ·
+      ${esc(book.year || "")}
+    </p>
+
+    <p>
+      ${esc(
+        (book.description || "No description available.").slice(0, 700)
+      )}
+    </p>
+
     <div style="clear:both"></div>
+
     <div class="note">
       OpenShelf-এর নিজস্ব PDF Reader-এ বই খোলার চেষ্টা করা হবে।
       DRM বা ধার নেওয়ার সীমাবদ্ধতা বাইপাস করা হয় না।
     </div>
+
     <div class="actions">
-      <button class="primary" id="openReaderButton" type="button">
+
+      <button
+        class="primary"
+        id="openReaderButton"
+        type="button"
+      >
         Read in OpenShelf
       </button>
-      <a target="_blank" rel="noopener" href="${esc(book.link || "#")}">
-        Source record ↗
-      </a>
-      ${book.download
-        ? `<a target="_blank" rel="noopener" href="${esc(book.download)}">
-            EPUB source ↗
-          </a>`
-        : ""}
-    </div>`;
 
-  $("#openReaderButton").onclick = () => openReader(book);
-  dialog.showModal();
+      ${
+        book.link
+          ? `<a target="_blank" rel="noopener noreferrer"
+              href="${esc(book.link)}">
+              Source record ↗
+            </a>`
+          : ""
+      }
+
+      ${
+        book.download
+          ? `<a target="_blank" rel="noopener noreferrer"
+              href="${esc(book.download)}">
+              EPUB source ↗
+            </a>`
+          : ""
+      }
+
+    </div>
+  `;
+
+  const openButton = $("#openReaderButton");
+
+  if (openButton) {
+    openButton.addEventListener("click", () => {
+      openReader(book);
+    });
+  }
+
+  if (!dialog.open) {
+    dialog.showModal();
+  }
 }
 
-$("#closeDialog").onclick = () => dialog.close();
+const closeButton = $("#closeDialog");
 
-async function runSearch(q) {
+if (closeButton && dialog) {
+  closeButton.addEventListener("click", () => {
+    dialog.close();
+  });
+}
+
+// ------------------------------
+// SEARCH ALL SOURCES
+// ------------------------------
+
+async function runSearch(query) {
+  if (!results || !statusEl) return;
+
   const thisSearch = ++searchSequence;
 
   $("#resultsTitle").textContent = "Search results";
+
   statusEl.textContent = "Searching…";
-  results.innerHTML = '<article class="welcome">Searching…</article>';
+
+  results.innerHTML =
+    '<article class="welcome">Searching…</article>';
 
   current = [];
 
@@ -331,29 +558,212 @@ async function runSearch(q) {
 
   let completed = 0;
   let failed = 0;
+
   const all = [];
   const seen = new Set();
 
-  const jobs = providers.map(async ([name, fn]) => {
+  const jobs = providers.map(async ([name, searchFunction]) => {
     try {
-      const items = await fn(q);
+      const items = await searchFunction(query);
 
       if (thisSearch !== searchSequence) return;
 
       for (const book of items) {
-        const key = (book.title || "").toLowerCase() +
-          "|" + (book.author || "").toLowerCase();
+        const key =
+          (book.title || "").toLowerCase().trim() +
+          "|" +
+          (book.author || "").toLowerCase().trim();
 
         if (!seen.has(key)) {
           seen.add(key);
           all.push(book);
         }
       }
+
     } catch (error) {
-      if (thisSearch === searchSequence) failed++;
+      if (thisSearch === searchSequence) {
+        failed++;
+      }
+
       console.warn(name + " search failed:", error);
+
     } finally {
       if (thisSearch === searchSequence) {
+        completed++;
+
+        render(all);
+
+        statusEl.textContent =
+          `${all.length} books found · ` +
+          `${completed}/4 sources checked` +
+          (
+            failed
+              ? ` · ${failed} source(s) unavailable`
+              : ""
+          );
+      }
+    }
+  });
+
+  await Promise.allSettled(jobs);
+
+  if (thisSearch !== searchSequence) return;
+
+  if (!all.length) {
+    results.innerHTML =
+      '<article class="welcome">' +
+      'No results found. Try another title or author.' +
+      '</article>';
+
+    if (failed === 4) {
+      statusEl.textContent =
+        "Sources could not be reached. " +
+        "Check your connection and try again.";
+    }
+  }
+}
+
+// ------------------------------
+// SEARCH FORM
+// ------------------------------
+
+if (searchForm && queryInput) {
+  searchForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+
+    const query = queryInput.value.trim();
+
+    if (query) {
+      runSearch(query);
+    }
+  });
+}
+
+// ------------------------------
+// SAVED BOOKS - INDEXEDDB
+// ------------------------------
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("openshelf", 1);
+
+    request.onupgradeneeded = () => {
+      const db = request.result;
+
+      if (!db.objectStoreNames.contains("saved")) {
+        db.createObjectStore("saved", {
+          keyPath: "key"
+        });
+      }
+    };
+
+    request.onsuccess = () => {
+      resolve(request.result);
+    };
+
+    request.onerror = () => {
+      reject(request.error);
+    };
+  });
+}
+
+async function save(book) {
+  try {
+    const db = await openDB();
+
+    const transaction = db.transaction(
+      "saved",
+      "readwrite"
+    );
+
+    transaction.objectStore("saved").put({
+      key: book.source + "|" + book.id,
+      title: book.title,
+      author: book.author,
+      link: book.link,
+      source: book.source
+    });
+
+    transaction.oncomplete = () => {
+      loadShelf();
+    };
+
+    transaction.onerror = () => {
+      console.error("Could not save book:", transaction.error);
+      alert("বইটি Save করা যায়নি। আবার চেষ্টা করো।");
+    };
+
+  } catch (error) {
+    console.error("Save failed:", error);
+    alert("Saved books খুলতে সমস্যা হয়েছে।");
+  }
+}
+
+// ------------------------------
+// LOAD SAVED BOOKS
+// ------------------------------
+
+async function loadShelf() {
+  const shelf = $("#shelf");
+
+  if (!shelf) return;
+
+  try {
+    const db = await openDB();
+
+    const transaction = db.transaction(
+      "saved",
+      "readonly"
+    );
+
+    const request = transaction
+      .objectStore("saved")
+      .getAll();
+
+    request.onsuccess = () => {
+      const books = request.result || [];
+
+      shelf.innerHTML = books.length
+        ? books.map((book) => `
+            <a
+              class="shelfitem"
+              target="_blank"
+              rel="noopener noreferrer"
+              href="${esc(book.link)}"
+            >
+              ${esc(book.title)}
+              ·
+              ${esc(book.source)}
+            </a>
+          `).join("")
+        : '<p class="muted">No saved books yet.</p>';
+    };
+
+    request.onerror = () => {
+      console.error("Could not load saved books.");
+    };
+
+  } catch (error) {
+    console.warn("Shelf could not be loaded:", error);
+  }
+}
+
+loadShelf();
+
+// ------------------------------
+// SERVICE WORKER
+// ------------------------------
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker
+      .register("./sw.js")
+      .catch((error) => {
+        console.warn("Service Worker registration failed:", error);
+      });
+  });
+}
+nce) {
         completed++;
         render(all);
 
