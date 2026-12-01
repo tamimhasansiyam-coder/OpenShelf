@@ -4,6 +4,9 @@ const results = $("#results");
 const statusEl = $("#status");
 const dialog = $("#details");
 
+const PDF_PROXY =
+  "https://openshelf-pdf-proxydfa.tamimhasansiyam.workers.dev/";
+
 let deferredPrompt = null;
 let current = [];
 let searchSequence = 0;
@@ -155,7 +158,6 @@ function render(items) {
   });
 }
 
-/* Find a publicly accessible PDF in Internet Archive metadata */
 async function findArchivePdf(identifier) {
   if (!/^[a-zA-Z0-9._-]+$/.test(identifier)) {
     throw new Error("Invalid archive identifier");
@@ -196,12 +198,15 @@ async function findArchivePdf(identifier) {
     throw new Error("No accessible PDF found");
   }
 
-  const downloadUrl =
-    "https://archive.org/download/" +
+  return "https://archive.org/download/" +
     encodeURIComponent(identifier) + "/" +
     encodeURIComponent(pdf.name);
+}
 
-  return downloadUrl;
+function createProxyUrl(originalUrl) {
+  const proxy = new URL(PDF_PROXY);
+  proxy.searchParams.set("url", originalUrl);
+  return proxy.toString();
 }
 
 async function openReader(book) {
@@ -231,23 +236,29 @@ async function openReader(book) {
       throw new Error("Unsafe PDF URL");
     }
 
-    const allowedHosts = [
-      "archive.org",
-      "www.gutenberg.org",
-      "gutenberg.org"
-    ];
+    const isArchive =
+      parsed.hostname === "archive.org" ||
+      parsed.hostname.endsWith(".archive.org");
 
-    if (
-      !allowedHosts.includes(parsed.hostname) &&
-      !parsed.hostname.endsWith(".archive.org")
-    ) {
+    const isGutenberg =
+      parsed.hostname === "gutenberg.org" ||
+      parsed.hostname.endsWith(".gutenberg.org") ||
+      parsed.hostname === "www.gutenberg.org";
+
+    if (!isArchive && !isGutenberg) {
       throw new Error("Unsupported PDF host");
     }
+
+    // Internet Archive PDFs go through our Cloudflare Worker.
+    // Gutenberg PDFs use their original public PDF URL.
+    const readerUrl = isArchive
+      ? createProxyUrl(pdfUrl)
+      : pdfUrl;
 
     const params = new URLSearchParams({
       mode: "pdf",
       title: book.title || "OpenShelf Reader",
-      url: pdfUrl,
+      url: readerUrl,
       source: pdfSource,
       sourceUrl: book.link || ""
     });
@@ -358,6 +369,77 @@ async function runSearch(q) {
   if (thisSearch === searchSequence && !all.length) {
     results.innerHTML =
       '<article class="welcome">No results found. Try another title or author.</article>';
+
+    if (failed === 4) {
+      statusEl.textContent =
+        "Sources could not be reached. Check your connection and try again.";
+    }
+  }
+}
+
+$("#searchForm").onsubmit = (e) => {
+  e.preventDefault();
+  const q = $("#query").value.trim();
+  if (q) runSearch(q);
+};
+
+async function save(book) {
+  const db = await openDB();
+  const tx = db.transaction("saved", "readwrite");
+
+  tx.objectStore("saved").put({
+    key: book.source + "|" + book.id,
+    title: book.title,
+    author: book.author,
+    link: book.link,
+    source: book.source
+  });
+
+  tx.oncomplete = loadShelf;
+}
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("openshelf", 1);
+
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore("saved", { keyPath: "key" });
+    };
+
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function loadShelf() {
+  try {
+    const db = await openDB();
+    const tx = db.transaction("saved", "readonly");
+    const req = tx.objectStore("saved").getAll();
+
+    req.onsuccess = () => {
+      $("#shelf").innerHTML = req.result.length
+        ? req.result.map((x) =>
+            `<a class="shelfitem" target="_blank" rel="noopener"
+              href="${esc(x.link)}">
+              ${esc(x.title)} · ${esc(x.source)}
+            </a>`
+          ).join("")
+        : '<p class="muted">No saved books yet.</p>';
+    };
+  } catch (error) {
+    console.warn("Shelf could not be loaded:", error);
+  }
+}
+
+loadShelf();
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
+ticle>';
 
     if (failed === 4) {
       statusEl.textContent =
