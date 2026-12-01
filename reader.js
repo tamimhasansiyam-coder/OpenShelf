@@ -3,150 +3,269 @@
   const params = new URLSearchParams(location.search);
 
   const title = params.get("title") || "OpenShelf Reader";
+  const source = params.get("source") || "Unknown";
   const sourceUrl = params.get("sourceUrl") || "";
   const mode = params.get("mode") || "";
-  const id = params.get("id") || "";
   const url = params.get("url") || "";
 
-  const status = document.getElementById("readerStatus");
-  const frame = document.getElementById("readerFrame");
-  const fallback = document.getElementById("readerFallback");
-  const sourceLink = document.getElementById("sourceLink");
-  const fallbackLink = document.getElementById("fallbackLink");
-  const bookTitle = document.getElementById("bookTitle");
-  const bookSource = document.getElementById("bookSource");
+  const $ = (id) => document.getElementById(id);
+
+  const status = $("readerStatus");
+  const frame = $("readerFrame");
+  const fallback = $("readerFallback");
+  const toolbar = $("pdfToolbar");
+  const attribution = $("readerAttribution");
+
+  let pdf = null;
+  let page = 1;
+  let zoom = 1;
+  let rendering = false;
+  let renderAgain = false;
 
   document.title = title + " — OpenShelf";
-  if (bookTitle) bookTitle.textContent = title;
+  $("bookTitle").textContent = title;
+  $("sourceName").textContent = source;
 
-  // Hide provider branding from the reader interface
-  if (bookSource) {
-    bookSource.textContent = "";
-    bookSource.hidden = true;
-  }
-
-  // Keep a neutral source-details link for transparency
   if (sourceUrl && /^https:\/\//i.test(sourceUrl)) {
-    if (sourceLink) {
-      sourceLink.href = sourceUrl;
-      sourceLink.textContent = "বইয়ের মূল তথ্য";
-      sourceLink.hidden = false;
-    }
-    if (fallbackLink) {
-      fallbackLink.href = sourceUrl;
-      fallbackLink.textContent = "বইয়ের মূল তথ্য দেখুন";
-    }
+    $("sourceLink").href = sourceUrl;
+    $("sourceLink").hidden = false;
+    $("fallbackLink").href = sourceUrl;
   } else {
-    if (sourceLink) sourceLink.hidden = true;
-    if (fallbackLink) fallbackLink.hidden = true;
+    $("sourceLink").hidden = true;
+    $("fallbackLink").hidden = true;
   }
 
   function showFallback(message) {
-    if (status) status.textContent = message;
-    if (frame) frame.hidden = true;
-    if (fallback) fallback.hidden = false;
+    status.textContent = "Reader চালু করা যায়নি";
+    $("fallbackMessage").textContent = message;
+    toolbar.hidden = true;
+    attribution.hidden = true;
+    frame.hidden = true;
+    fallback.hidden = false;
   }
 
-  function showLoading(message) {
-    if (status) status.textContent = message;
-    if (fallback) fallback.hidden = true;
-    if (frame) {
-      frame.hidden = false;
-      frame.replaceChildren();
+  function saveProgress() {
+    if (!url) return;
+    try {
+      localStorage.setItem(
+        "openshelf-progress:" + url,
+        String(page)
+      );
+    } catch (_) {}
+  }
+
+  function loadProgress() {
+    if (!url) return 1;
+    try {
+      const saved = Number(
+        localStorage.getItem("openshelf-progress:" + url)
+      );
+      return Number.isInteger(saved) && saved > 0 ? saved : 1;
+    } catch (_) {
+      return 1;
     }
   }
 
-  let embedUrl = "";
-  let loadingMessage = "বই প্রস্তুত করা হচ্ছে…";
+  function updateControls() {
+    $("pageInfo").textContent = page + " / " + pdf.numPages;
+    $("zoomLabel").textContent = Math.round(zoom * 100) + "%";
+    $("prevPage").disabled = page <= 1;
+    $("nextPage").disabled = page >= pdf.numPages;
+  }
 
-  if (mode === "archive" && /^[a-zA-Z0-9._-]+$/.test(id)) {
-    // Official Internet Archive BookReader stream embed
-    embedUrl =
-      "https://archive.org/stream/" +
-      encodeURIComponent(id) +
-      "?ui=embed";
+  async function renderPage() {
+    if (!pdf) return;
 
-    loadingMessage = "বইয়ের পৃষ্ঠা প্রস্তুত হচ্ছে…";
-
-  } else if (mode === "google" && /^[a-zA-Z0-9_-]+$/.test(id)) {
-    embedUrl =
-      "https://books.google.com/books?id=" +
-      encodeURIComponent(id) +
-      "&printsec=frontcover&output=embed";
-
-    loadingMessage = "বইয়ের Preview প্রস্তুত হচ্ছে…";
-
-  } else if (mode === "web" && url) {
-    try {
-      const parsed = new URL(url);
-      const allowed = [
-        "www.gutenberg.org",
-        "gutenberg.org",
-        "aleph.gutenberg.org"
-      ];
-
-      if (
-        parsed.protocol !== "https:" ||
-        !allowed.includes(parsed.hostname)
-      ) {
-        throw new Error("Unsupported URL");
-      }
-
-      embedUrl = parsed.href;
-      loadingMessage = "বই প্রস্তুত হচ্ছে…";
-
-    } catch (_) {
-      showFallback("এই বইটি নিরাপদভাবে প্রদর্শন করা যাচ্ছে না।");
+    if (rendering) {
+      renderAgain = true;
       return;
     }
 
-  } else {
-    showFallback("এই বইটির জন্য অনলাইন Reader পাওয়া যায়নি।");
-    return;
-  }
+    rendering = true;
 
-  if (!frame) {
-    showFallback("Reader চালু করা যায়নি।");
-    return;
-  }
+    try {
+      const pdfPage = await pdf.getPage(page);
 
-  showLoading(loadingMessage);
+      const containerWidth = Math.max(
+        frame.clientWidth - 36,
+        280
+      );
 
-  const iframe = document.createElement("iframe");
+      const baseViewport = pdfPage.getViewport({ scale: 1 });
 
-  iframe.src = embedUrl;
-  iframe.title = title + " — OpenShelf Reader";
-  iframe.allow = "fullscreen";
-  iframe.allowFullscreen = true;
-  iframe.referrerPolicy = "strict-origin-when-cross-origin";
-  iframe.loading = "eager";
+      const fitScale = Math.min(
+        containerWidth / baseViewport.width,
+        1.5
+      );
 
-  iframe.style.width = "100%";
-  iframe.style.height = "100%";
-  iframe.style.minHeight = "65vh";
-  iframe.style.border = "0";
-  iframe.style.display = "block";
+      const scale = fitScale * zoom;
+      const viewport = pdfPage.getViewport({ scale });
 
-  let loaded = false;
+      const outputScale = Math.min(
+        window.devicePixelRatio || 1,
+        2
+      );
 
-  iframe.addEventListener("load", () => {
-    loaded = true;
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
 
-    // A load event does not guarantee that the provider
-    // successfully displayed the actual book.
-    if (status) {
-      status.textContent = "বই প্রদর্শনের চেষ্টা চলছে…";
+      canvas.width = Math.floor(viewport.width * outputScale);
+      canvas.height = Math.floor(viewport.height * outputScale);
+
+      canvas.style.width = viewport.width + "px";
+      canvas.style.height = viewport.height + "px";
+
+      frame.replaceChildren();
+
+      const viewer = document.createElement("div");
+      viewer.id = "pdfViewer";
+      viewer.appendChild(canvas);
+      frame.appendChild(viewer);
+
+      await pdfPage.render({
+        canvasContext: context,
+        viewport,
+        transform: outputScale !== 1
+          ? [outputScale, 0, 0, outputScale, 0, 0]
+          : null
+      }).promise;
+
+      updateControls();
+      saveProgress();
+
+      status.textContent = "PDF প্রস্তুত · পড়া চালিয়ে যাও";
+    } catch (error) {
+      console.error("PDF render error:", error);
+      showFallback("এই পৃষ্ঠাটি প্রদর্শন করা যায়নি। আবার চেষ্টা করো।");
+    } finally {
+      rendering = false;
+
+      if (renderAgain) {
+        renderAgain = false;
+        renderPage();
+      }
     }
+  }
+
+  async function startPdf() {
+    if (mode !== "pdf" || !url) {
+      showFallback("এই বইটির সরাসরি PDF লিংক পাওয়া যায়নি।");
+      return;
+    }
+
+    let parsed;
+
+    try {
+      parsed = new URL(url);
+    } catch (_) {
+      showFallback("PDF লিংকটি সঠিক নয়।");
+      return;
+    }
+
+    const host = parsed.hostname;
+
+    const allowed =
+      host === "archive.org" ||
+      host.endsWith(".archive.org") ||
+      host === "gutenberg.org" ||
+      host.endsWith(".gutenberg.org");
+
+    if (parsed.protocol !== "https:" || !allowed) {
+      showFallback("নিরাপত্তার কারণে এই PDF লিংকটি খোলা হয়নি।");
+      return;
+    }
+
+    if (!window.pdfjsLib) {
+      showFallback("PDF Reader ইঞ্জিন লোড হয়নি। ইন্টারনেট সংযোগ পরীক্ষা করো।");
+      return;
+    }
+
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+    status.textContent = "PDF ডাউনলোড ও প্রস্তুত হচ্ছে…";
+
+    try {
+      const loadingTask = pdfjsLib.getDocument({
+        url,
+        withCredentials: false,
+        rangeChunkSize: 65536
+      });
+
+      pdf = await loadingTask.promise;
+
+      toolbar.hidden = false;
+      attribution.hidden = false;
+      fallback.hidden = true;
+      frame.hidden = false;
+
+      page = Math.min(loadProgress(), pdf.numPages);
+
+      updateControls();
+      await renderPage();
+
+    } catch (error) {
+      console.error("PDF loading error:", error);
+
+      let message =
+        "PDF লোড করা যায়নি। বইটির PDF লিংক পরীক্ষা করো অথবা পরে চেষ্টা করো।";
+
+      if (
+        error.name === "UnknownErrorException" ||
+        String(error.message || "").toLowerCase().includes("cors")
+      ) {
+        message =
+          "উৎস থেকে PDF সরাসরি লোড করা যাচ্ছে না। সার্ভারের CORS অনুমতি প্রয়োজন হতে পারে।";
+      }
+
+      showFallback(message);
+    }
+  }
+
+  $("prevPage").onclick = () => {
+    if (pdf && page > 1) {
+      page--;
+      renderPage();
+    }
+  };
+
+  $("nextPage").onclick = () => {
+    if (pdf && page < pdf.numPages) {
+      page++;
+      renderPage();
+    }
+  };
+
+  $("zoomIn").onclick = () => {
+    zoom = Math.min(zoom + 0.15, 2.5);
+    renderPage();
+  };
+
+  $("zoomOut").onclick = () => {
+    zoom = Math.max(zoom - 0.15, 0.5);
+    renderPage();
+  };
+
+  $("fullscreen").onclick = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch (error) {
+      console.warn("Fullscreen unavailable:", error);
+    }
+  };
+
+  let resizeTimer;
+
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (pdf) renderPage();
+    }, 250);
   });
 
-  frame.appendChild(iframe);
-
-  window.setTimeout(() => {
-    if (!loaded) {
-      showFallback(
-        "বইটি এখন লোড হচ্ছে না। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করো।"
-      );
-    }
-  }, 20000);
-
+  startPdf();
 })();
