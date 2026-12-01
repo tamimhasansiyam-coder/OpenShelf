@@ -1,5 +1,6 @@
+
 <!doctype html>
-<html lang="en">
+<html lang="bn">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -10,17 +11,48 @@
 <body>
 <header class="reader-top">
   <a class="back" href="./index.html">← OpenShelf</a>
-  <div class="book-info"><strong id="bookTitle">OpenShelf Reader</strong><span id="bookSource"></span></div>
-  <a id="sourceLink" class="source-link" target="_blank" rel="noopener">Source</a>
+  <div class="book-info">
+    <strong id="bookTitle">OpenShelf Reader</strong>
+    <span id="bookSource"></span>
+  </div>
+  <a id="sourceLink" class="source-link" target="_blank" rel="noopener">
+    বইয়ের মূল তথ্য
+  </a>
 </header>
+
 <main class="reader-main">
-  <div id="readerStatus" class="reader-status">Reader প্রস্তুত হচ্ছে…</div>
+  <div id="readerStatus" class="reader-status">
+    Reader প্রস্তুত হচ্ছে…
+  </div>
+
+  <div id="pdfToolbar" hidden>
+    <button id="prevPage" type="button">← আগের</button>
+    <span id="pageInfo">0 / 0</span>
+    <button id="nextPage" type="button">পরের →</button>
+    <button id="zoomOut" type="button">−</button>
+    <span id="zoomLabel">100%</span>
+    <button id="zoomIn" type="button">+</button>
+    <button id="fullscreen" type="button">⛶</button>
+  </div>
+
   <div id="readerFrame" class="reader-frame"></div>
+
+  <div id="readerAttribution" class="reader-attribution" hidden>
+    Source: <span id="sourceName"></span>
+  </div>
+
   <div id="readerFallback" class="reader-fallback" hidden>
-    <h2>এই বইটি এখানে এমবেড করে খোলা যাচ্ছে না</h2>
-    <p>উৎসটি embedded reading অনুমোদন করছে না, অথবা বইটির প্রবেশাধিকার সীমাবদ্ধ।</p>
-    <a id="fallbackLink" target="_blank" rel="noopener">উৎসে উপলব্ধ পড়ার অপশন দেখুন</a>
+    <h2>এই PDF খোলা যাচ্ছে না</h2>
+    <p id="fallbackMessage">
+      PDF পাওয়া যায়নি অথবা উৎসটি সরাসরি PDF প্রদর্শনের অনুমতি দিচ্ছে না।
+    </p>
+    <a id="fallbackLink" target="_blank" rel="noopener">
+      বইয়ের মূল তথ্য দেখুন
+    </a>
   </div>
 </main>
-<script src="reader.js"></script>
-</body></html>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="reader.js?v=3"></script>
+</body>
+</html>
