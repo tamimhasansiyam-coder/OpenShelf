@@ -1,6 +1,7 @@
-const CACHE_NAME = "openshelf-shell-v2";
 
-const APP_FILES = [
+const CACHE = "openshelf-shell-v3";
+
+const ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
@@ -13,67 +14,57 @@ const APP_FILES = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_FILES))
-      .then(() => self.skipWaiting())
+    caches.open(CACHE).then((cache) => cache.addAll(ASSETS))
   );
+  self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(
+    caches.keys().then((keys) =>
+      Promise.all(
         keys
-          .filter((key) => key.startsWith("openshelf-shell-") && key !== CACHE_NAME)
+          .filter((key) => key.startsWith("openshelf-shell-") && key !== CACHE)
           .map((key) => caches.delete(key))
-      ))
-      .then(() => self.clients.claim())
+      )
+    )
   );
+  self.clients.claim();
 });
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
 
-  if (request.method !== "GET" || url.origin !== self.location.origin) {
-    return;
-  }
+  if (
+    request.method !== "GET" ||
+    url.origin !== self.location.origin
+  ) return;
 
-  // Always ask the network first for app documents and code so deployments
-  // are not hidden behind a stale Cache. Fall back to cache when offline.
-  const isAppFile =
-    request.mode === "navigate" ||
-    /\.(?:html|js|css)$/.test(url.pathname);
-
-  if (isAppFile) {
+  if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response && response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(request, copy));
           return response;
         })
-        .catch(async () => {
-          const cached = await caches.match(request);
-          return cached || caches.match("./index.html");
-        })
+        .catch(() => caches.match(request).then((r) => r || caches.match("./index.html")))
     );
     return;
   }
 
-  // Other same-origin static assets: cache first, then network.
   event.respondWith(
     caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response && response.ok) {
+      const network = fetch(request).then((response) => {
+        if (response.ok) {
           const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          caches.open(CACHE).then((cache) => cache.put(request, copy));
         }
         return response;
-      });
+      }).catch(() => cached);
+
+      return cached || network;
     })
   );
 });
