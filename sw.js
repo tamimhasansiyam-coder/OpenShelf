@@ -1,5 +1,5 @@
 
-const CACHE = "openshelf-shell-v3";
+const CACHE = "openshelf-shell-v5";
 
 const ASSETS = [
   "./",
@@ -16,6 +16,7 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE).then((cache) => cache.addAll(ASSETS))
   );
+
   self.skipWaiting();
 });
 
@@ -24,12 +25,15 @@ self.addEventListener("activate", (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key.startsWith("openshelf-shell-") && key !== CACHE)
+          .filter(
+            (key) =>
+              key.startsWith("openshelf-shell-") &&
+              key !== CACHE
+          )
           .map((key) => caches.delete(key))
       )
-    )
+    ).then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener("fetch", (event) => {
@@ -39,32 +43,56 @@ self.addEventListener("fetch", (event) => {
   if (
     request.method !== "GET" ||
     url.origin !== self.location.origin
-  ) return;
+  ) {
+    return;
+  }
 
-  if (request.mode === "navigate") {
+  const pathname = url.pathname;
+
+  const isAppCode =
+    pathname.endsWith("/app.js") ||
+    pathname.endsWith("/reader.js") ||
+    pathname.endsWith("/sw.js");
+
+  const isHtml =
+    pathname.endsWith("/") ||
+    pathname.endsWith(".html");
+
+  if (isAppCode || isHtml) {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: "no-store" })
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy));
+          if (response.ok) {
+            const copy = response.clone();
+
+            caches.open(CACHE).then((cache) => {
+              cache.put(request, copy);
+            });
+          }
+
           return response;
         })
-        .catch(() => caches.match(request).then((r) => r || caches.match("./index.html")))
+        .catch(() => caches.match(request))
     );
+
     return;
   }
 
   event.respondWith(
     caches.match(request).then((cached) => {
-      const network = fetch(request).then((response) => {
+      if (cached) return cached;
+
+      return fetch(request).then((response) => {
         if (response.ok) {
           const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      }).catch(() => cached);
 
-      return cached || network;
+          caches.open(CACHE).then((cache) => {
+            cache.put(request, copy);
+          });
+        }
+
+        return response;
+      });
     })
   );
 });
