@@ -1,69 +1,152 @@
+
 (() => {
   const params = new URLSearchParams(location.search);
+
   const title = params.get("title") || "OpenShelf Reader";
-  const source = params.get("source") || "";
   const sourceUrl = params.get("sourceUrl") || "";
   const mode = params.get("mode") || "";
   const id = params.get("id") || "";
   const url = params.get("url") || "";
+
   const status = document.getElementById("readerStatus");
   const frame = document.getElementById("readerFrame");
   const fallback = document.getElementById("readerFallback");
   const sourceLink = document.getElementById("sourceLink");
   const fallbackLink = document.getElementById("fallbackLink");
+  const bookTitle = document.getElementById("bookTitle");
+  const bookSource = document.getElementById("bookSource");
 
-  document.title = title + " — OpenShelf Reader";
-  document.getElementById("bookTitle").textContent = title;
-  document.getElementById("bookSource").textContent = source;
+  document.title = title + " — OpenShelf";
+  if (bookTitle) bookTitle.textContent = title;
+
+  // Hide provider branding from the reader interface
+  if (bookSource) {
+    bookSource.textContent = "";
+    bookSource.hidden = true;
+  }
+
+  // Keep a neutral source-details link for transparency
   if (sourceUrl && /^https:\/\//i.test(sourceUrl)) {
-    sourceLink.href = sourceUrl;
-    fallbackLink.href = sourceUrl;
+    if (sourceLink) {
+      sourceLink.href = sourceUrl;
+      sourceLink.textContent = "বইয়ের মূল তথ্য";
+      sourceLink.hidden = false;
+    }
+    if (fallbackLink) {
+      fallbackLink.href = sourceUrl;
+      fallbackLink.textContent = "বইয়ের মূল তথ্য দেখুন";
+    }
   } else {
-    sourceLink.hidden = true;
-    fallbackLink.hidden = true;
+    if (sourceLink) sourceLink.hidden = true;
+    if (fallbackLink) fallbackLink.hidden = true;
   }
 
   function showFallback(message) {
-    status.textContent = message;
-    frame.hidden = true;
-    fallback.hidden = false;
+    if (status) status.textContent = message;
+    if (frame) frame.hidden = true;
+    if (fallback) fallback.hidden = false;
+  }
+
+  function showLoading(message) {
+    if (status) status.textContent = message;
+    if (fallback) fallback.hidden = true;
+    if (frame) {
+      frame.hidden = false;
+      frame.replaceChildren();
+    }
   }
 
   let embedUrl = "";
-  if ((mode === "archive") && /^[a-zA-Z0-9._-]+$/.test(id)) {
-    embedUrl = "https://archive.org/embed/" + encodeURIComponent(id);
-    status.textContent = "Internet Archive BookReader লোড হচ্ছে…";
+  let loadingMessage = "বই প্রস্তুত করা হচ্ছে…";
+
+  if (mode === "archive" && /^[a-zA-Z0-9._-]+$/.test(id)) {
+    // Official Internet Archive BookReader stream embed
+    embedUrl =
+      "https://archive.org/stream/" +
+      encodeURIComponent(id) +
+      "?ui=embed";
+
+    loadingMessage = "বইয়ের পৃষ্ঠা প্রস্তুত হচ্ছে…";
+
   } else if (mode === "google" && /^[a-zA-Z0-9_-]+$/.test(id)) {
-    embedUrl = "https://books.google.com/books?id=" + encodeURIComponent(id) + "&printsec=frontcover&output=embed";
-    status.textContent = "Google Books Preview লোড হচ্ছে…";
+    embedUrl =
+      "https://books.google.com/books?id=" +
+      encodeURIComponent(id) +
+      "&printsec=frontcover&output=embed";
+
+    loadingMessage = "বইয়ের Preview প্রস্তুত হচ্ছে…";
+
   } else if (mode === "web" && url) {
     try {
       const parsed = new URL(url);
-      const allowed = ["www.gutenberg.org", "gutenberg.org", "aleph.gutenberg.org"];
-      if (parsed.protocol !== "https:" || !allowed.includes(parsed.hostname)) throw new Error("Unsupported host");
+      const allowed = [
+        "www.gutenberg.org",
+        "gutenberg.org",
+        "aleph.gutenberg.org"
+      ];
+
+      if (
+        parsed.protocol !== "https:" ||
+        !allowed.includes(parsed.hostname)
+      ) {
+        throw new Error("Unsupported URL");
+      }
+
       embedUrl = parsed.href;
-      status.textContent = "Project Gutenberg Reader লোড হচ্ছে…";
+      loadingMessage = "বই প্রস্তুত হচ্ছে…";
+
     } catch (_) {
-      showFallback("নিরাপত্তার কারণে এই Reader URL খোলা হয়নি।");
+      showFallback("এই বইটি নিরাপদভাবে প্রদর্শন করা যাচ্ছে না।");
       return;
     }
+
   } else {
-    showFallback("এই বইটির জন্য সমর্থিত embedded reader পাওয়া যায়নি।");
+    showFallback("এই বইটির জন্য অনলাইন Reader পাওয়া যায়নি।");
     return;
   }
 
+  if (!frame) {
+    showFallback("Reader চালু করা যায়নি।");
+    return;
+  }
+
+  showLoading(loadingMessage);
+
   const iframe = document.createElement("iframe");
+
   iframe.src = embedUrl;
-  iframe.title = title + " reader";
+  iframe.title = title + " — OpenShelf Reader";
   iframe.allow = "fullscreen";
   iframe.allowFullscreen = true;
   iframe.referrerPolicy = "strict-origin-when-cross-origin";
+  iframe.loading = "eager";
+
+  iframe.style.width = "100%";
+  iframe.style.height = "100%";
+  iframe.style.minHeight = "65vh";
+  iframe.style.border = "0";
+  iframe.style.display = "block";
+
+  let loaded = false;
+
   iframe.addEventListener("load", () => {
-    status.textContent = "Reader লোড হয়েছে। বইটি পড়তে নিচের অংশ ব্যবহার করো।";
+    loaded = true;
+
+    // A load event does not guarantee that the provider
+    // successfully displayed the actual book.
+    if (status) {
+      status.textContent = "বই প্রদর্শনের চেষ্টা চলছে…";
+    }
   });
+
   frame.appendChild(iframe);
-  iframe.addEventListener("error", () => showFallback("উৎসের Reader লোড করা যায়নি।"));
+
   window.setTimeout(() => {
-    if (!iframe.contentWindow) showFallback("Reader লোড করা যায়নি।");
-  }, 12000);
+    if (!loaded) {
+      showFallback(
+        "বইটি এখন লোড হচ্ছে না। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করো।"
+      );
+    }
+  }, 20000);
+
 })();
