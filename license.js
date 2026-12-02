@@ -1,14 +1,14 @@
 
 /*
  * OpenShelf License Verification Engine
- * Version: 2.0.0
+ * Version: 2.1.0
  * Policy: Default Deny
  */
 
 (() => {
   "use strict";
 
-  const VERSION = "2.0.0";
+  const VERSION = "2.1.0";
 
   const APPROVED_SOURCES = new Set([
     "internet_archive",
@@ -66,6 +66,59 @@
     };
   }
 
+  function validateApproval(record) {
+    if (!record || typeof record !== "object") {
+      return deny("Invalid rights record.");
+    }
+
+    if (record.decision !== "reader_approved") {
+      return deny("Book has not been approved for Reader access.");
+    }
+
+    if (record.rights_verified !== true) {
+      return deny("Copyright status is not verified.");
+    }
+
+    if (record.terms_verified !== true) {
+      return deny("Source terms are not verified.");
+    }
+
+    if (!VALID_LICENSES.has(record.license)) {
+      return deny("License is missing or not approved.");
+    }
+
+    if (record.reader_verified !== true) {
+      return deny("Reader compatibility is not verified.");
+    }
+
+    if (
+      record.attribution_required === true &&
+      (
+        typeof record.attribution !== "string" ||
+        !record.attribution.trim()
+      )
+    ) {
+      return deny("Required attribution is missing.");
+    }
+
+    if (
+      record.license === "cc_by_sa" &&
+      record.share_alike_compliant !== true
+    ) {
+      return deny("ShareAlike compliance is not verified.");
+    }
+
+    return {
+      reader: true,
+      save: record.save_allowed === true,
+      link: true,
+      badge: record.license,
+      reason: "Rights record approved.",
+      attribution: record.attribution || "",
+      version: VERSION
+    };
+  }
+
   async function loadRegistry() {
     if (!registryPromise) {
       registryPromise = fetch("./rights-review.json", {
@@ -82,19 +135,22 @@
         }
 
         return data;
+      }).catch(error => {
+        registryPromise = null;
+        throw error;
       });
     }
 
     return registryPromise;
   }
 
-  async function evaluateBook(record) {
-    if (!record || typeof record !== "object") {
+  async function evaluateBook(book) {
+    if (!book || typeof book !== "object") {
       return deny("Invalid book record.");
     }
 
-    const source = normalizeSource(record.source);
-    const identifier = normalizeIdentifier(record.identifier);
+    const source = normalizeSource(book.source);
+    const identifier = normalizeIdentifier(book.identifier);
 
     if (!APPROVED_SOURCES.has(source)) {
       return deny("Source is not approved.");
@@ -106,16 +162,16 @@
 
     if (
       source === "internet_archive" &&
-      record.restricted === true
+      book.restricted === true
     ) {
       return deny("Internet Archive restriction detected.");
     }
 
     if (
       source === "internet_archive" &&
-      Array.isArray(record.collections)
+      Array.isArray(book.collections)
     ) {
-      const collections = record.collections.map(item =>
+      const collections = book.collections.map(item =>
         String(item).trim().toLowerCase()
       );
 
@@ -141,55 +197,86 @@
       return deny("Book is not in the rights registry.");
     }
 
-    if (approved.decision !== "reader_approved") {
-      return deny("Book has not been approved for Reader access.");
-    }
+    const result = validateApproval(approved);
 
-    if (approved.rights_verified !== true) {
-      return deny("Copyright status is not verified.");
-    }
-
-    if (approved.terms_verified !== true) {
-      return deny("Source terms are not verified.");
-    }
-
-    if (!VALID_LICENSES.has(approved.license)) {
-      return deny("License is missing or not approved.");
-    }
-
-    if (approved.reader_verified !== true) {
-      return deny("Reader compatibility is not verified.");
-    }
-
-    if (
-      approved.attribution_required === true &&
-      !String(approved.attribution || "").trim()
-    ) {
-      return deny("Required attribution is missing.");
-    }
-
-    if (
-      approved.license === "cc_by_sa" &&
-      approved.share_alike_compliant !== true
-    ) {
-      return deny("ShareAlike compliance is not verified.");
+    if (!result.reader) {
+      return result;
     }
 
     return {
-      reader: true,
-      save: approved.save_allowed === true,
-      link: true,
-      badge: approved.license,
-      reason: "Rights record approved.",
-      attribution: approved.attribution || "",
-      source: source,
-      identifier: identifier,
-      version: VERSION
+      ...result,
+      source,
+      identifier
+    };
+  }
+
+  /*
+   * Test-only API.
+   * Uses isolated fixture data.
+   * Does not modify production rights registry.
+   */
+
+  function evaluateFixture(book, fixtureRecords) {
+    if (!Array.isArray(fixtureRecords)) {
+      return deny("Invalid test fixture.");
+    }
+
+    if (!book || typeof book !== "object") {
+      return deny("Invalid book record.");
+    }
+
+    const source = normalizeSource(book.source);
+    const identifier = normalizeIdentifier(book.identifier);
+
+    if (!APPROVED_SOURCES.has(source)) {
+      return deny("Source is not approved.");
+    }
+
+    if (!identifier) {
+      return deny("Missing exact source identifier.");
+    }
+
+    if (
+      source === "internet_archive" &&
+      book.restricted === true
+    ) {
+      return deny("Internet Archive restriction detected.");
+    }
+
+    if (
+      source === "internet_archive" &&
+      Array.isArray(book.collections) &&
+      book.collections.some(item =>
+        BLOCKED_COLLECTIONS.has(String(item).trim().toLowerCase())
+      )
+    ) {
+      return deny("Restricted lending collection detected.");
+    }
+
+    const approved = fixtureRecords.find(item =>
+      normalizeSource(item.source) === source &&
+      normalizeIdentifier(item.identifier) === identifier
+    );
+
+    if (!approved) {
+      return deny("Book is not in the test fixture.");
+    }
+
+    const result = validateApproval(approved);
+
+    return {
+      ...result,
+      ...(result.reader ? { source, identifier } : {})
     };
   }
 
   window.OpenShelfLicense = Object.freeze({
     evaluateBook,
+    getVersion: () => VERSION
+  });
+
+  window.OpenShelfLicenseTest = Object.freeze({
+    evaluateFixture,
     getVersion: () => VERSION
   });
 
