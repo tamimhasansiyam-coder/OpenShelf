@@ -1,1 +1,604 @@
 
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101827">
+<title>OpenShelf PDF Test</title>
+
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #101827;
+  --fg: #e5e7eb;
+  --mut: #9ca3af;
+  --card: #1f2937;
+  --ok: #34d399;
+  --bad: #f87171;
+  --warn: #fbbf24;
+  --line: #374151;
+  --accent: #2563eb;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 18px;
+  max-width: 760px;
+  margin-inline: auto;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: system-ui, "Noto Sans Bengali", sans-serif;
+  line-height: 1.55;
+}
+
+h1 {
+  font-size: 1.35rem;
+  margin: 0 0 5px;
+}
+
+.sub {
+  color: var(--mut);
+  font-size: .9rem;
+  margin: 0 0 18px;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+}
+
+input {
+  flex: 1;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg);
+  font-size: 16px;
+}
+
+button {
+  padding: 12px 17px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: white;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+#out {
+  margin-top: 18px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--card);
+}
+
+#out:empty { display: none; }
+
+.item {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: .9rem;
+}
+
+.item:last-child { border-bottom: 0; }
+
+.item span:first-child {
+  color: var(--mut);
+  flex-shrink: 0;
+}
+
+.item span:last-child {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.ok span:last-child { color: var(--ok); }
+.bad span:last-child { color: var(--bad); }
+.warn span:last-child { color: var(--warn); }
+
+.head {
+  font-weight: 700;
+  background: rgba(127,127,127,.15);
+}
+
+#wrap {
+  margin-top: 18px;
+  overflow-x: auto;
+}
+
+canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: white;
+}
+
+.note {
+  color: var(--mut);
+  font-size: .82rem;
+  margin-top: 16px;
+}
+
+@media (max-width: 480px) {
+  body { padding: 13px; }
+  .row { flex-direction: column; }
+  button { width: 100%; }
+}
+</style>
+</head>
+
+<body>
+
+<h1>OpenShelf PDF পরীক্ষা</h1>
+
+<p class="sub">
+এই পেজ OpenShelf-এর নিজের ওয়েবসাইট থেকে খুলে পরীক্ষা করবে।
+এটি PDF-এর প্রযুক্তিগত কার্যকারিতা যাচাই করে, কপিরাইট নয়।
+</p>
+
+<div class="row">
+  <input
+    id="url"
+    type="url"
+    inputmode="url"
+    placeholder="https://example.com/book.pdf"
+    autocomplete="off"
+  >
+  <button id="go">পরীক্ষা</button>
+</div>
+
+<div id="out"></div>
+
+<div id="wrap">
+  <canvas id="canvas" hidden></canvas>
+</div>
+
+<p class="note">
+পরীক্ষার জন্য সরাসরি PDF ফাইলের HTTPS URL ব্যবহার করো।
+ওয়েবসাইটের সাধারণ বইয়ের পৃষ্ঠা বা HTML লিংক ব্যবহার কোরো না।
+</p>
+
+<script>
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+
+  const out = $("out");
+  const button = $("go");
+  const canvas = $("canvas");
+
+  const PDFJS_VERSION = "3.11.174";
+
+  const PDFJS_URL =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/" +
+    PDFJS_VERSION + "/pdf.min.js";
+
+  const PDFJS_WORKER_URL =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/" +
+    PDFJS_VERSION + "/pdf.worker.min.js";
+
+  let pdfJsPromise = null;
+  let currentTask = null;
+
+  function add(label, value, status = "") {
+    const row = document.createElement("div");
+    row.className = "item" + (status ? " " + status : "");
+
+    const left = document.createElement("span");
+    const right = document.createElement("span");
+
+    left.textContent = label;
+    right.textContent = value;
+
+    row.append(left, right);
+    out.append(row);
+  }
+
+  function heading(value) {
+    const row = document.createElement("div");
+    row.className = "item head";
+    row.textContent = value;
+    out.append(row);
+  }
+
+  function kb(value) {
+    if (!Number.isFinite(value)) return "অজানা";
+    return (value / 1024).toFixed(1) + " KB";
+  }
+
+  function loadPdfJs() {
+    if (window.pdfjsLib) {
+      return Promise.resolve(window.pdfjsLib);
+    }
+
+    if (pdfJsPromise) return pdfJsPromise;
+
+    pdfJsPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+
+      script.src = PDFJS_URL;
+      script.async = true;
+
+      script.onload = () => {
+        if (window.pdfjsLib) {
+          resolve(window.pdfjsLib);
+        } else {
+          reject(new Error("PDF.js পাওয়া যায়নি"));
+        }
+      };
+
+      script.onerror = () => {
+        reject(new Error("PDF.js CDN লোড করা যায়নি"));
+      };
+
+      document.head.appendChild(script);
+    });
+
+    return pdfJsPromise;
+  }
+
+  function getHeader(response, name) {
+    return response.headers.get(name) || "পাওয়া যায়নি / CORS-এ প্রকাশিত নয়";
+  }
+
+  async function testBrowser(url) {
+    heading("ধাপ ১: Browser, CORS ও Range");
+
+    let result = {
+      browserOk: false,
+      rangeOk: false,
+      contentTypeOk: false
+    };
+
+    try {
+      const response = await fetch(url, {
+        method: "GET",
+        headers: {
+          Range: "bytes=0-1023"
+        }
+      });
+
+      const status = response.status;
+      const contentType =
+        response.headers.get("content-type") || "";
+
+      const contentRange =
+        response.headers.get("content-range") || "";
+
+      const isPdfType =
+        /application\/pdf|application\/octet-stream/i.test(contentType);
+
+      const rangeMatch = contentRange.match(
+        /^bytes\s+0-(\d+)\/(\d+|\*)$/i
+      );
+
+      const validRange =
+        status === 206 &&
+        rangeMatch !== null &&
+        Number(rangeMatch[1]) >= 0 &&
+        (rangeMatch[2] === "*" || Number(rangeMatch[2]) > Number(rangeMatch[1]));
+
+      result.browserOk = response.ok;
+      result.rangeOk = validRange;
+      result.contentTypeOk = isPdfType;
+
+      add("HTTP Status", String(status),
+        response.ok ? "ok" : "bad");
+
+      add("CORS Fetch", response.ok
+        ? "ব্রাউজার Response পড়তে পেরেছে"
+        : "HTTP Error",
+        response.ok ? "ok" : "bad");
+
+      add("Content-Type", contentType || "পাওয়া যায়নি",
+        isPdfType ? "ok" : "warn");
+
+      add("Range Status",
+        status === 206 ? "206 Partial Content" :
+        status === 200 ? "200 — সার্ভার Range উপেক্ষা করেছে" :
+        "Range নিশ্চিত করা যায়নি",
+        validRange ? "ok" : "warn");
+
+      add("Content-Range", contentRange || "পড়া যায়নি",
+        validRange ? "ok" : "warn");
+
+      add("Accept-Ranges",
+        getHeader(response, "accept-ranges"));
+
+      add("Content-Length",
+        getHeader(response, "content-length"));
+
+      add("Range Result",
+        validRange ? "Y" : "N",
+        validRange ? "ok" : "warn");
+
+      if (response.body) {
+        await response.body.cancel().catch(() => {});
+      }
+
+    } catch (error) {
+      add("Browser Fetch", "ব্যর্থ: " + error.message, "bad");
+
+      add(
+        "সম্ভাব্য কারণ",
+        "CORS, নেটওয়ার্ক, ভুল URL অথবা সার্ভারের সমস্যা",
+        "bad"
+      );
+
+      add(
+        "Range Result",
+        "N — পরীক্ষা করা যায়নি",
+        "bad"
+      );
+    }
+
+    add(
+      "গুরুত্বপূর্ণ নোট",
+      "Content-Range বা অন্য Header CORS-এ expose না থাকলে ব্রাউজার সেটি পড়তে পারে না।"
+    );
+
+    return result;
+  }
+
+  async function testPdfJs(url) {
+    heading("ধাপ ২: PDF.js পরীক্ষা");
+
+    let result = {
+      pdfjsOk: false,
+      pages: 0,
+      loaded: 0,
+      total: 0
+    };
+
+    try {
+      const pdfjs = await loadPdfJs();
+
+      add("PDF.js Library", "লোড হয়েছে", "ok");
+
+      pdfjs.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+
+      if (currentTask) {
+        currentTask.destroy();
+        currentTask = null;
+      }
+
+      const startTime = performance.now();
+
+      const task = pdfjs.getDocument({
+        url: url,
+        rangeChunkSize: 65536,
+        disableStream: true,
+        disableAutoFetch: true
+      });
+
+      currentTask = task;
+
+      task.onProgress = (progress) => {
+        result.loaded = progress.loaded || 0;
+        result.total = progress.total || result.total;
+      };
+
+      const pdf = await task.promise;
+
+      result.pages = pdf.numPages;
+
+      if (!pdf.numPages) {
+        throw new Error("PDF-এ কোনো পৃষ্ঠা পাওয়া যায়নি");
+      }
+
+      const page = await pdf.getPage(1);
+
+      const baseViewport = page.getViewport({ scale: 1 });
+
+      const availableWidth =
+        $("wrap").clientWidth || 600;
+
+      const scale = Math.min(
+        1.5,
+        availableWidth / baseViewport.width
+      );
+
+      const viewport = page.getViewport({ scale });
+
+      const context = canvas.getContext("2d");
+
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      canvas.hidden = false;
+
+      await page.render({
+        canvasContext: context,
+        viewport: viewport
+      }).promise;
+
+      const elapsed = Math.round(performance.now() - startTime);
+
+      result.pdfjsOk = true;
+
+      add("PDF.js Result", "সফল", "ok");
+      add("মোট পৃষ্ঠা", String(pdf.numPages), "ok");
+      add("প্রথম পাতা", "সফলভাবে Render হয়েছে", "ok");
+      add("সময়", elapsed + " ms");
+      add("লোড হওয়া ডেটা", kb(result.loaded));
+
+      add(
+        "মোট ফাইল সাইজ",
+        result.total ? kb(result.total) : "জানা যায়নি"
+      );
+
+      add(
+        "নোট",
+        "এই ফলাফল দিয়ে পুরো বইয়ের প্রতিটি পৃষ্ঠা ঠিক আছে বলা যায় না।"
+      );
+
+      await pdf.destroy();
+
+    } catch (error) {
+      const name = error && error.name
+        ? error.name
+        : "Error";
+
+      const message = error && error.message
+        ? error.message
+        : "অজানা সমস্যা";
+
+      add("PDF.js Result", name + ": " + message, "bad");
+
+      if (name === "PasswordException") {
+        add("সম্ভাব্য কারণ", "PDF পাসওয়ার্ড দিয়ে সুরক্ষিত", "bad");
+      } else if (name === "InvalidPDFException") {
+        add("সম্ভাব্য কারণ", "ফাইলটি PDF নয় অথবা নষ্ট", "bad");
+      } else if (name === "MissingPDFException") {
+        add("সম্ভাব্য কারণ", "PDF ফাইল পাওয়া যায়নি", "bad");
+      } else {
+        add(
+          "সম্ভাব্য কারণ",
+          "CORS, Worker, PDF ফরম্যাট অথবা নেটওয়ার্ক সমস্যা হতে পারে",
+          "warn"
+        );
+      }
+
+      canvas.hidden = true;
+
+    } finally {
+      currentTask = null;
+    }
+
+    return result;
+  }
+
+  async function run() {
+    const rawUrl = $("url").value.trim();
+
+    out.replaceChildren();
+    canvas.hidden = true;
+
+    if (!rawUrl) {
+      add("সমস্যা", "প্রথমে PDF URL দাও", "bad");
+      return;
+    }
+
+    let parsedUrl;
+
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      add("সমস্যা", "সঠিক URL দাও", "bad");
+      return;
+    }
+
+    if (!["https:", "http:"].includes(parsedUrl.protocol)) {
+      add("সমস্যা", "শুধু HTTP বা HTTPS URL ব্যবহার করা যাবে", "bad");
+      return;
+    }
+
+    button.disabled = true;
+
+    try {
+      heading("পরীক্ষার তথ্য");
+
+      add("পরীক্ষার পেজ", location.href);
+      add("Page Origin", location.origin);
+      add("PDF Host", parsedUrl.hostname);
+
+      if (
+        location.protocol === "https:" &&
+        parsedUrl.protocol === "http:"
+      ) {
+        add(
+          "সতর্কতা",
+          "HTTPS পেজ থেকে HTTP PDF লোড করলে Mixed Content ব্লক হতে পারে",
+          "warn"
+        );
+      }
+
+      const browser = await testBrowser(parsedUrl.href);
+
+      const pdf = await testPdfJs(parsedUrl.href);
+
+      heading("চূড়ান্ত ফলাফল");
+
+      add(
+        "browser_ok",
+        browser.browserOk ? "Y" : "N",
+        browser.browserOk ? "ok" : "bad"
+      );
+
+      add(
+        "range_ok",
+        browser.rangeOk ? "Y" : "N",
+        browser.rangeOk ? "ok" : "warn"
+      );
+
+      add(
+        "pdfjs_ok",
+        pdf.pdfjsOk ? "Y" : "N",
+        pdf.pdfjsOk ? "ok" : "bad"
+      );
+
+      add(
+        "মোট পৃষ্ঠা",
+        pdf.pages ? String(pdf.pages) : "পরীক্ষা হয়নি"
+      );
+
+      heading("CSV-তে সংরক্ষণের জন্য");
+
+      add(
+        "browser_ok",
+        browser.browserOk ? "Y" : "N"
+      );
+
+      add(
+        "range_ok",
+        browser.rangeOk ? "Y" : "N"
+      );
+
+      add(
+        "pdfjs_ok",
+        pdf.pdfjsOk ? "Y" : "N"
+      );
+
+      add(
+        "সিদ্ধান্ত",
+        "এই পরীক্ষা প্রযুক্তিগত। বইয়ের অধিকার ও লাইসেন্স আলাদাভাবে যাচাই করতে হবে।"
+      );
+
+    } catch (error) {
+      add("পরীক্ষা ব্যর্থ", error.message, "bad");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  button.addEventListener("click", run);
+
+  $("url").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !button.disabled) {
+      run();
+    }
+  });
+
+})();
+</script>
+
+</body>
+</html>
+
