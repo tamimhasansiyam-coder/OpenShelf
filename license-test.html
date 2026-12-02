@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OpenShelf License Test</title>
+  <title>OpenShelf License Engine Test</title>
 
   <style>
     body {
@@ -20,7 +20,7 @@
       color: #f5c451;
     }
 
-    .result {
+    .card {
       background: #1f2937;
       padding: 14px;
       margin: 12px 0;
@@ -28,13 +28,9 @@
       border: 1px solid #374151;
     }
 
-    .pass {
-      color: #4ade80;
-    }
-
-    .fail {
-      color: #f87171;
-    }
+    .pass { color: #4ade80; }
+    .fail { color: #f87171; }
+    .info { color: #60a5fa; }
 
     pre {
       white-space: pre-wrap;
@@ -43,28 +39,121 @@
     }
 
     .summary {
-      padding: 14px;
       background: #263449;
+      padding: 14px;
       border-radius: 10px;
       margin: 18px 0;
+    }
+
+    button {
+      background: #f5c451;
+      color: #101827;
+      border: 0;
+      padding: 12px 18px;
+      border-radius: 8px;
+      font-weight: bold;
+      margin: 8px 0;
     }
   </style>
 </head>
 
 <body>
+
   <h2>OpenShelf License Engine Test</h2>
   <p>Version 2.0.0 — Default Deny Policy</p>
+
+  <div id="engine" class="card">
+    Engine পরীক্ষা করা হচ্ছে...
+  </div>
+
+  <div id="registry" class="card">
+    Rights Registry পরীক্ষা করা হচ্ছে...
+  </div>
 
   <div id="summary" class="summary">
     পরীক্ষা চলছে...
   </div>
 
+  <button onclick="runTests()">আবার পরীক্ষা করো</button>
+
   <div id="results"></div>
 
- <script src="./license.js?v=3"></script>
-
   <script>
+    const ENGINE_URL = "./license.js?v=3";
+    const REGISTRY_URL = "./rights-review.json?v=3";
+
+    async function loadEngine() {
+      const script = document.createElement("script");
+
+      script.src = ENGINE_URL;
+      script.onload = () => {
+        const version = window.OpenShelfLicense?.getVersion();
+
+        document.getElementById("engine").innerHTML =
+          "<strong>Engine Version:</strong> " +
+          "<span class='" +
+          (version === "2.0.0" ? "pass" : "fail") +
+          "'>" + (version || "Not detected") + "</span>";
+      };
+
+      script.onerror = () => {
+        document.getElementById("engine").innerHTML =
+          "<span class='fail'>Engine load failed.</span>";
+      };
+
+      document.head.appendChild(script);
+    }
+
+    async function checkRegistry() {
+      const box = document.getElementById("registry");
+
+      try {
+        const response = await fetch(REGISTRY_URL, {
+          cache: "no-store"
+        });
+
+        if (!response.ok) {
+          throw new Error("HTTP " + response.status);
+        }
+
+        const data = await response.json();
+
+        if (!data || !Array.isArray(data.books)) {
+          throw new Error("Invalid registry structure");
+        }
+
+        box.innerHTML =
+          "<strong class='pass'>Registry loaded successfully</strong>" +
+          "<pre>Books: " + data.books.length + "</pre>";
+
+        return true;
+
+      } catch (error) {
+        box.innerHTML =
+          "<strong class='fail'>Registry loading failed</strong>" +
+          "<pre>" + error.message + "</pre>";
+
+        return false;
+      }
+    }
+
     async function runTests() {
+      const summary = document.getElementById("summary");
+      const resultsBox = document.getElementById("results");
+
+      resultsBox.innerHTML = "";
+      summary.textContent = "পরীক্ষা চলছে...";
+
+      const engine = window.OpenShelfLicense;
+
+      if (!engine) {
+        summary.innerHTML =
+          "<span class='fail'>License Engine পাওয়া যায়নি।</span>";
+        return;
+      }
+
+      const version = engine.getVersion();
+
       const tests = [
         {
           name: "Unknown source",
@@ -128,13 +217,13 @@
 
       for (const test of tests) {
         try {
-          const output =
-            await window.OpenShelfLicense.evaluateBook(test.input);
+          const output = await engine.evaluateBook(test.input);
 
           const passed =
             output.reader === false &&
             output.save === false &&
-            output.link === true;
+            output.link === true &&
+            output.version === version;
 
           results.push({
             name: test.name,
@@ -153,30 +242,44 @@
 
       const passed = results.filter(item => item.passed).length;
 
-      document.getElementById("summary").innerHTML =
-        `<strong>${passed}/${results.length} tests passed</strong>`;
+      const versionPassed = version === "2.0.0";
 
-      document.getElementById("results").innerHTML =
-        results.map(item => `
-          <div class="result">
-            <strong class="${item.passed ? "pass" : "fail"}">
-              ${item.passed ? "PASS" : "FAIL"} — ${item.name}
-            </strong>
-            <pre>${JSON.stringify(
-              item.output || item.error,
-              null,
-              2
-            )}</pre>
-          </div>
-        `).join("");
+      summary.innerHTML =
+        "<strong>Engine Version: " + version + "</strong><br>" +
+        "<strong>" + passed + "/" + results.length +
+        " tests passed</strong><br>" +
+        "<span class='" +
+        (versionPassed ? "pass" : "fail") +
+        "'>Version check: " +
+        (versionPassed ? "PASS" : "FAIL") +
+        "</span>";
+
+      resultsBox.innerHTML = results.map(item => `
+        <div class="card">
+          <strong class="${item.passed ? "pass" : "fail"}">
+            ${item.passed ? "PASS" : "FAIL"} — ${item.name}
+          </strong>
+          <pre>${JSON.stringify(
+            item.output || item.error,
+            null,
+            2
+          )}</pre>
+        </div>
+      `).join("");
     }
 
-    if (window.OpenShelfLicense) {
-      runTests();
-    } else {
-      document.getElementById("summary").textContent =
-        "License engine could not be loaded.";
+    async function start() {
+      await loadEngine();
+
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      await checkRegistry();
+
+      await runTests();
     }
+
+    start();
   </script>
+
 </body>
 </html>
