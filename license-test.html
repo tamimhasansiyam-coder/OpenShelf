@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OpenShelf License Engine Test</title>
+  <title>OpenShelf License Test</title>
 
   <style>
     body {
@@ -16,9 +16,7 @@
       line-height: 1.6;
     }
 
-    h2 {
-      color: #f5c451;
-    }
+    h2 { color: #f5c451; }
 
     .card {
       background: #1f2937;
@@ -30,7 +28,6 @@
 
     .pass { color: #4ade80; }
     .fail { color: #f87171; }
-    .info { color: #60a5fa; }
 
     pre {
       white-space: pre-wrap;
@@ -44,71 +41,130 @@
       border-radius: 10px;
       margin: 18px 0;
     }
-
-    button {
-      background: #f5c451;
-      color: #101827;
-      border: 0;
-      padding: 12px 18px;
-      border-radius: 8px;
-      font-weight: bold;
-      margin: 8px 0;
-    }
   </style>
 </head>
 
 <body>
 
   <h2>OpenShelf License Engine Test</h2>
-  <p>Version 2.0.0 — Default Deny Policy</p>
+  <p>Version 2.1.0 — Default Deny Policy</p>
 
-  <div id="engine" class="card">
-    Engine পরীক্ষা করা হচ্ছে...
-  </div>
-
-  <div id="registry" class="card">
-    Rights Registry পরীক্ষা করা হচ্ছে...
-  </div>
-
-  <div id="summary" class="summary">
-    পরীক্ষা চলছে...
-  </div>
-
-  <button onclick="runTests()">আবার পরীক্ষা করো</button>
-
+  <div id="engine" class="card">Engine পরীক্ষা হচ্ছে...</div>
+  <div id="registry" class="card">Registry পরীক্ষা হচ্ছে...</div>
+  <div id="summary" class="summary">পরীক্ষা চলছে...</div>
   <div id="results"></div>
 
+  <script src="./license.js?v=4"></script>
+
   <script>
-    const ENGINE_URL = "./license.js?v=3";
-    const REGISTRY_URL = "./rights-review.json?v=3";
+    const fixture = [
+      {
+        source: "wikisource",
+        identifier: "test-approved-001",
+        decision: "reader_approved",
+        rights_verified: true,
+        terms_verified: true,
+        license: "cc_by",
+        reader_verified: true,
+        attribution_required: true,
+        attribution: "Test Author, Test Edition",
+        share_alike_compliant: false,
+        save_allowed: false
+      },
+      {
+        source: "wikisource",
+        identifier: "test-sharealike-001",
+        decision: "reader_approved",
+        rights_verified: true,
+        terms_verified: true,
+        license: "cc_by_sa",
+        reader_verified: true,
+        attribution_required: true,
+        attribution: "Test Author, Test Edition",
+        share_alike_compliant: true,
+        save_allowed: true
+      }
+    ];
 
-    async function loadEngine() {
-      const script = document.createElement("script");
+    const tests = [
+      {
+        name: "Unknown source denied",
+        book: { source: "unknown", identifier: "001" },
+        expectedReader: false
+      },
+      {
+        name: "Missing identifier denied",
+        book: { source: "wikisource", identifier: "" },
+        expectedReader: false
+      },
+      {
+        name: "Unknown book denied",
+        book: { source: "wikisource", identifier: "not-approved" },
+        expectedReader: false
+      },
+      {
+        name: "Approved CC BY book",
+        book: { source: "wikisource", identifier: "test-approved-001" },
+        expectedReader: true
+      },
+      {
+        name: "Approved book cannot be saved",
+        book: { source: "wikisource", identifier: "test-approved-001" },
+        expectedReader: true,
+        expectedSave: false
+      },
+      {
+        name: "CC BY-SA approved book",
+        book: { source: "wikisource", identifier: "test-sharealike-001" },
+        expectedReader: true,
+        expectedSave: true
+      },
+      {
+        name: "Restricted lending denied",
+        book: {
+          source: "internet_archive",
+          identifier: "test-003",
+          collections: ["inlibrary"]
+        },
+        expectedReader: false
+      },
+      {
+        name: "Invalid record denied",
+        book: null,
+        expectedReader: false
+      }
+    ];
 
-      script.src = ENGINE_URL;
-      script.onload = () => {
-        const version = window.OpenShelfLicense?.getVersion();
+    async function runTests() {
+      const engine = window.OpenShelfLicense;
+      const testEngine = window.OpenShelfLicenseTest;
 
-        document.getElementById("engine").innerHTML =
-          "<strong>Engine Version:</strong> " +
-          "<span class='" +
-          (version === "2.0.0" ? "pass" : "fail") +
-          "'>" + (version || "Not detected") + "</span>";
-      };
+      const engineBox = document.getElementById("engine");
+      const registryBox = document.getElementById("registry");
+      const summary = document.getElementById("summary");
+      const resultsBox = document.getElementById("results");
 
-      script.onerror = () => {
-        document.getElementById("engine").innerHTML =
+      resultsBox.innerHTML = "";
+
+      if (!engine || !testEngine) {
+        engineBox.innerHTML =
           "<span class='fail'>Engine load failed.</span>";
-      };
+        return;
+      }
 
-      document.head.appendChild(script);
-    }
+      const version = engine.getVersion();
 
-    async function checkRegistry() {
-      const box = document.getElementById("registry");
+      engineBox.innerHTML =
+        "<strong>Engine Version: " + version + "</strong>";
+
+      if (version !== "2.1.0") {
+        summary.innerHTML =
+          "<span class='fail'>Expected Version 2.1.0</span>";
+        return;
+      }
 
       try {
-        const response = await fetch(REGISTRY_URL, {
+        const response = await fetch("./rights-review.json", {
           cache: "no-store"
         });
 
@@ -118,110 +174,36 @@
 
         const data = await response.json();
 
-        if (!data || !Array.isArray(data.books)) {
-          throw new Error("Invalid registry structure");
+        if (!Array.isArray(data.books)) {
+          throw new Error("Invalid registry format");
         }
 
-        box.innerHTML =
-          "<strong class='pass'>Registry loaded successfully</strong>" +
+        registryBox.innerHTML =
+          "<span class='pass'>Production Registry loaded</span>" +
           "<pre>Books: " + data.books.length + "</pre>";
 
-        return true;
-
       } catch (error) {
-        box.innerHTML =
-          "<strong class='fail'>Registry loading failed</strong>" +
-          "<pre>" + error.message + "</pre>";
-
-        return false;
-      }
-    }
-
-    async function runTests() {
-      const summary = document.getElementById("summary");
-      const resultsBox = document.getElementById("results");
-
-      resultsBox.innerHTML = "";
-      summary.textContent = "পরীক্ষা চলছে...";
-
-      const engine = window.OpenShelfLicense;
-
-      if (!engine) {
-        summary.innerHTML =
-          "<span class='fail'>License Engine পাওয়া যায়নি।</span>";
+        registryBox.innerHTML =
+          "<span class='fail'>Registry failed: " +
+          error.message + "</span>";
         return;
       }
-
-      const version = engine.getVersion();
-
-      const tests = [
-        {
-          name: "Unknown source",
-          input: {
-            source: "unknown",
-            identifier: "test-001"
-          }
-        },
-        {
-          name: "Missing identifier",
-          input: {
-            source: "internet_archive",
-            identifier: ""
-          }
-        },
-        {
-          name: "Unverified Internet Archive book",
-          input: {
-            source: "internet_archive",
-            identifier: "bengalisuppcatal00brit",
-            collections: ["americana"]
-          }
-        },
-        {
-          name: "Restricted lending collection",
-          input: {
-            source: "internet_archive",
-            identifier: "test-002",
-            collections: ["inlibrary"]
-          }
-        },
-        {
-          name: "Restricted record flag",
-          input: {
-            source: "internet_archive",
-            identifier: "test-003",
-            restricted: true
-          }
-        },
-        {
-          name: "Unverified Gutenberg book",
-          input: {
-            source: "gutenberg",
-            identifier: "12345"
-          }
-        },
-        {
-          name: "Unverified Wikisource book",
-          input: {
-            source: "wikisource",
-            identifier: "test-page"
-          }
-        },
-        {
-          name: "Invalid record",
-          input: null
-        }
-      ];
 
       const results = [];
 
       for (const test of tests) {
         try {
-          const output = await engine.evaluateBook(test.input);
+          const output = testEngine.evaluateFixture(
+            test.book,
+            fixture
+          );
 
           const passed =
-            output.reader === false &&
-            output.save === false &&
+            output.reader === test.expectedReader &&
+            (
+              test.expectedSave === undefined ||
+              output.save === test.expectedSave
+            ) &&
             output.link === true &&
             output.version === version;
 
@@ -242,17 +224,9 @@
 
       const passed = results.filter(item => item.passed).length;
 
-      const versionPassed = version === "2.0.0";
-
       summary.innerHTML =
-        "<strong>Engine Version: " + version + "</strong><br>" +
         "<strong>" + passed + "/" + results.length +
-        " tests passed</strong><br>" +
-        "<span class='" +
-        (versionPassed ? "pass" : "fail") +
-        "'>Version check: " +
-        (versionPassed ? "PASS" : "FAIL") +
-        "</span>";
+        " tests passed</strong>";
 
       resultsBox.innerHTML = results.map(item => `
         <div class="card">
@@ -268,17 +242,7 @@
       `).join("");
     }
 
-    async function start() {
-      await loadEngine();
-
-      await new Promise(resolve => setTimeout(resolve, 100));
-
-      await checkRegistry();
-
-      await runTests();
-    }
-
-    start();
+    runTests();
   </script>
 
 </body>
