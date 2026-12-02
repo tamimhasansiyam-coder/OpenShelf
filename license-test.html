@@ -1,0 +1,142 @@
+
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenShelf License Test</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #101827;
+      color: #e5e7eb;
+      padding: 20px;
+      line-height: 1.6;
+    }
+    h2 { color: #f5c451; }
+    .result {
+      background: #1f2937;
+      padding: 14px;
+      margin: 12px 0;
+      border-radius: 10px;
+      border: 1px solid #374151;
+    }
+    .pass { color: #4ade80; }
+    .fail { color: #f87171; }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  </style>
+</head>
+<body>
+  <h2>OpenShelf License Engine Test</h2>
+  <p>Default-deny policy verification</p>
+
+  <div id="results">পরীক্ষা চলছে...</div>
+
+  <script src="./license.js"></script>
+  <script>
+    const tests = [
+      {
+        name: "Unknown source",
+        input: {
+          source: "unknown",
+          identifier: "test-001"
+        },
+        expected: false
+      },
+      {
+        name: "Missing identifier",
+        input: {
+          source: "internet_archive",
+          identifier: ""
+        },
+        expected: false
+      },
+      {
+        name: "Unverified Internet Archive book",
+        input: {
+          source: "internet_archive",
+          identifier: "bengalisuppcatal00brit",
+          collections: ["americana"]
+        },
+        expected: false
+      },
+      {
+        name: "Restricted lending collection",
+        input: {
+          source: "internet_archive",
+          identifier: "test-002",
+          collections: ["inlibrary"]
+        },
+        expected: false
+      },
+      {
+        name: "Restricted record flag",
+        input: {
+          source: "internet_archive",
+          identifier: "test-003",
+          restricted: true
+        },
+        expected: false
+      },
+      {
+        name: "Unverified Gutenberg book",
+        input: {
+          source: "gutenberg",
+          identifier: "12345"
+        },
+        expected: false
+      },
+      {
+        name: "Unverified Wikisource book",
+        input: {
+          source: "wikisource",
+          identifier: "test-page"
+        },
+        expected: false
+      },
+      {
+        name: "Invalid record",
+        input: null,
+        expected: false
+      }
+    ];
+
+    const results = tests.map(test => {
+      try {
+        const result =
+          window.OpenShelfLicense.evaluateBook(test.input);
+
+        return {
+          name: test.name,
+          passed: result.reader === test.expected &&
+                  result.link === true &&
+                  result.save === false,
+          result
+        };
+      } catch (error) {
+        return {
+          name: test.name,
+          passed: false,
+          error: error.message
+        };
+      }
+    });
+
+    const passed = results.filter(item => item.passed).length;
+
+    document.getElementById("results").innerHTML =
+      `<h3>${passed}/${results.length} tests passed</h3>` +
+      results.map(item => `
+        <div class="result">
+          <strong class="${item.passed ? "pass" : "fail"}">
+            ${item.passed ? "PASS" : "FAIL"} — ${item.name}
+          </strong>
+          <pre>${JSON.stringify(item.result || item.error, null, 2)}</pre>
+        </div>
+      `).join("");
+  </script>
+</body>
+</html>
