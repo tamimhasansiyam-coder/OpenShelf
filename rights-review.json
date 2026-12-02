@@ -1,0 +1,44 @@
+
+{
+  "project": "OpenShelf",
+  "version": "1.0.0",
+  "policy": "default-deny",
+  "books": [
+    {
+      "title": "বর্ণপরিচয় (দ্বিতীয় ভাগ)",
+      "author": "ঈশ্বরচন্দ্র বিদ্যাসাগর",
+      "author_death_year": 1891,
+      "edition_year": 1876,
+      "source": "wikisource",
+      "identifier": "বর্ণপরিচয়_(দ্বিতীয়_ভাগ,_১৮৭৬)",
+      "source_url": "https://bn.wikisource.org/wiki/বর্ণপরিচয়_(দ্বিতীয়_ভাগ,_১৮৭৬)",
+      "license": "cc_by_sa",
+      "rights_verified": false,
+      "terms_verified": false,
+      "attribution": "",
+      "share_alike_compliant": false,
+      "reader_verified": false,
+      "save_allowed": false,
+      "decision": "link_only",
+      "notes": "Exact revision, source license and reuse conditions require verification."
+    },
+    {
+      "title": "সুলতানার স্বপ্ন",
+      "author": "বেগম রোকেয়া",
+      "author_death_year": 1932,
+      "edition_year": 1922,
+      "source": "wikisource",
+      "identifier": "",
+      "source_url": "https://rosettalibrary.com/bn/works/sultanas-dream",
+      "license": "unknown",
+      "rights_verified": false,
+      "terms_verified": false,
+      "attribution": "",
+      "share_alike_compliant": false,
+      "reader_verified": false,
+      "save_allowed": false,
+      "decision": "link_only",
+      "notes": "Verify the exact Bengali edition and its source."
+    }
+  ]
+}
