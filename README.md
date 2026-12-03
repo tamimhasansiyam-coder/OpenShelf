@@ -1,35 +1,26 @@
-# OpenShelf
+# OpenShelf Discovery & Verification Engine 5.0.0
 
-OpenShelf is a free, open-source PWA prototype for discovering books across public digital-library catalogs.
+**Every Book. Every Language. Free to Read.**
 
-## Current prototype
-- Search: Internet Archive, Open Library, Project Gutenberg (Gutendex), Google Books.
-- Results link to the source's own reader, preview, or record.
-- Bookmarks are stored locally in IndexedDB.
-- PWA shell can be installed and reopened offline.
-- No book files are downloaded automatically.
+## Files
+- `books.csv` — the existing integrated multilingual regression catalog (56 records).
+- `openshelf-engine.mjs` — unified discovery, candidate matching, source-health reporting, and rights/access gate.
+- `.github/workflows/coverage.yml` — one manually triggered GitHub Actions workflow.
 
-## Important access and storage notes
-- Search metadata and book availability are controlled by each provider.
-- Internet Archive lending and access restrictions are respected.
-- Google Books may provide metadata or limited previews only.
-- Offline book downloads are not implemented in this first prototype. A later version should add explicit per-source download support only for files that are legally downloadable, plus a storage quota/clear-cache screen.
-- Browser caching stores only the app shell, not full books. Some browser storage is still used.
+## Install
+Replace the existing repository files with these files, preserving the workflow path:
+`.github/workflows/coverage.yml`
 
-## Run locally
-Serve this folder over localhost or HTTPS (service workers require a secure context). For example:
-`python -m http.server 8000`
+Then open GitHub → Actions → **OpenShelf Discovery and Verification Engine** → Run workflow.
 
-## Deploy free
-Upload the repository to GitHub, then connect it to Cloudflare Pages as a static site. Build command: leave blank. Output directory: `/`.
+## Outputs
+- `results.json` — detailed per-book and per-candidate records.
+- `results.csv` — flat candidate review sheet.
+- `coverage-report.md` — summary and source-health report.
 
-## License
-MIT. See LICENSE.
+## Important boundaries
+This is a discovery and triage engine, not a global census of every published book. It searches the supplied catalog against public APIs. No match does not prove a book is unavailable.
 
-## Sources
-- Internet Archive Advanced Search API
-- Open Library Search API
-- Gutendex API (Project Gutenberg catalog)
-- Google Books Volumes API
+Discovery, full-text access, copyright status, and permission to redistribute are separate questions. This engine deliberately approves zero books automatically. Every candidate must be checked for the exact edition, actual full-text access, territory, license, source terms, and redistribution rights before being offered as OpenShelf Reader-approved.
 
-Provider APIs, content, trademarks, and book licenses remain the property of their respective owners. This project is not affiliated with those providers.
+Google Books requests are serialized with a conservative delay and exponential backoff. Other sources have separate bounded concurrency. The workflow runs all languages and sources as one coordinated job.
