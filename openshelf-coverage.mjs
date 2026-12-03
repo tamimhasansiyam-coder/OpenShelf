@@ -1,708 +1,190 @@
-
 import fs from "node:fs/promises";
 
 const CONFIG = {
   input: "books.csv",
   jsonOutput: "results.json",
   csvOutput: "results.csv",
-  version: "3.0.0",
-  timeout: 30000,
+  reportOutput: "coverage-report.md",
+  version: "4.0.0",
+  timeoutMs: 25000,
   retries: 2,
-  requestDelay: 1200
+  concurrency: 3,
+  perSourceLimit: 6
 };
 
-const SOURCES = [
-  "internet_archive",
-  "open_library",
-  "gutenberg",
-  "google_books",
-  "wikisource"
-];
-
-const REQUIRED_COLUMNS = [
-  "title", "author", "language", "category",
-  "edition_year", "source", "identifier",
-  "source_url", "edition_ok", "rights_ok",
-  "terms_ok", "browser_ok", "pdfjs_ok", "notes"
-];
-
-const sleep = (ms) =>
-  new Promise((resolve) => setTimeout(resolve, ms));
-
-// ==========================================
-// CSV PARSER
-// ==========================================
-
-function parseCSV(text) {
-  const rows = [];
-  let row = [];
-  let cell = "";
-  let quoted = false;
-
-  text = text.replace(/^\uFEFF/, "");
-
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    const next = text[i + 1];
-
-    if (char === '"' && quoted && next === '"') {
-      cell += '"';
-      i++;
-    } else if (char === '"') {
-      quoted = !quoted;
-    } else if (char === "," && !quoted) {
-      row.push(cell.trim());
-      cell = "";
-    } else if ((char === "\n" || char === "\r") && !quoted) {
-      if (char === "\r" && next === "\n") i++;
-      row.push(cell.trim());
-
-      if (row.some((value) => value !== "")) {
-        rows.push(row);
-      }
-
-      row = [];
-      cell = "";
-    } else {
-      cell += char;
-    }
-  }
-
-  row.push(cell.trim());
-
-  if (row.some((value) => value !== "")) {
-    rows.push(row);
-  }
-
-  if (rows.length < 2) {
-    throw new Error("books.csv has no book records.");
-  }
-
-  const headers = rows[0].map((value) =>
-    value.trim().toLowerCase()
-  );
-
-  const missing = REQUIRED_COLUMNS.filter(
-    (column) => !headers.includes(column)
-  );
-
-  if (missing.length) {
-    throw new Error(
-      `Missing CSV columns: ${missing.join(", ")}`
-    );
-  }
-
-  return rows.slice(1).map((values) => {
-    const item = {};
-
-    headers.forEach((header, index) => {
-      item[header] = values[index] || "";
-    });
-
-    return item;
-  }).filter((book) => book.title);
-}
-
-// ==========================================
-// TEXT NORMALIZATION
-// ==========================================
-
-function normalize(value = "") {
-  return String(value)
-    .normalize("NFKC")
-    .toLocaleLowerCase()
-    .replace(/[\u200B-\u200D\uFEFF]/g, "")
-    .replace(/[।,;:!?()[\]{}"'“”‘’\-–—_]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function authorText(value) {
-  if (Array.isArray(value)) {
-    return value.join(", ");
-  }
-
-  return String(value || "");
-}
-
-// ==========================================
-// HTTP CLIENT WITH RETRIES
-// ==========================================
-
-async function fetchJSON(url) {
-  let lastError;
-
-  for (let attempt = 0; attempt <= CONFIG.retries; attempt++) {
-    try {
-      const response = await fetch(url, {
-        headers: {
-          "User-Agent": "OpenShelf-Coverage/3.0"
-        },
-        signal: AbortSignal.timeout(CONFIG.timeout)
-      });
-
-      if (!response.ok) {
-        const error = new Error(`HTTP ${response.status}`);
-
-        if (
-          response.status === 429 ||
-          response.status === 503 ||
-          response.status >= 500
-        ) {
-          error.retryable = true;
-          error.retryAfter =
-            Number(response.headers.get("retry-after")) || 0;
-        }
-
-        throw error;
-      }
-
-      return await response.json();
-    } catch (error) {
-      lastError = error;
-
-      const retryable =
-        error.retryable ||
-        error.name === "TimeoutError" ||
-        error.name === "AbortError" ||
-        error.name === "TypeError";
-
-      if (!retryable || attempt === CONFIG.retries) {
-        break;
-      }
-
-      const wait = error.retryAfter > 0
-        ? error.retryAfter * 1000
-        : 2000 * (attempt + 1);
-
-      await sleep(wait);
-    }
-  }
-
-  throw lastError;
-}
-
-// ==========================================
-// CANDIDATE CREATOR
-// ==========================================
-
-function makeCandidate(
-  source,
-  title,
-  author,
-  identifier,
-  url,
-  extra = {}
-) {
-  return {
-    source,
-    title: String(title || ""),
-    author: authorText(author),
-    identifier: String(identifier || ""),
-    url: String(url || ""),
-    ...extra
-  };
-}
-
-// ==========================================
-// INTERNET ARCHIVE
-// ==========================================
-
-async function searchInternetArchive(book) {
-  const params = new URLSearchParams({
-    q: `title:"${book.title.replace(/"/g, "")}" AND mediatype:texts`,
-    fl: "identifier,title,creator,year,collection,licenseurl",
-    rows: "8",
-    output: "json"
-  });
-
-  const data = await fetchJSON(
-    `https://archive.org/advancedsearch.php?${params}`
-  );
-
-  return (data.response?.docs || []).map((item) => {
-    const id = item.identifier || "";
-
-    return makeCandidate(
-      "internet_archive",
-      item.title,
-      item.creator,
-      id,
-      id ? `https://archive.org/details/${encodeURIComponent(id)}` : "",
-      {
-        year: item.year || "",
-        collection: item.collection || [],
-        license_url: item.licenseurl || ""
-      }
-    );
-  });
-}
-
-// ==========================================
-// OPEN LIBRARY
-// ==========================================
-
-async function searchOpenLibrary(book) {
-  const params = new URLSearchParams({
-    title: book.title,
-    limit: "8"
-  });
-
-  if (book.author) {
-    params.set("author", book.author);
-  }
-
-  const data = await fetchJSON(
-    `https://openlibrary.org/search.json?${params}`
-  );
-
-  return (data.docs || []).map((item) => {
-    const id = item.key || "";
-
-    return makeCandidate(
-      "open_library",
-      item.title,
-      item.author_name || [],
-      id,
-      id ? `https://openlibrary.org${id}` : "",
-      {
-        first_publish_year: item.first_publish_year || null,
-        edition_count: item.edition_count || 0,
-        isbn: item.isbn?.[0] || ""
-      }
-    );
-  });
-}
-
-// ==========================================
-// PROJECT GUTENBERG
-// ==========================================
-
-async function searchGutenberg(book) {
-  const params = new URLSearchParams({
-    search: [book.title, book.author].filter(Boolean).join(" ")
-  });
-
-  const data = await fetchJSON(
-    `https://gutendex.com/books/?${params}`
-  );
-
-  return (data.results || []).map((item) => {
-    const authors = (item.authors || [])
-      .map((author) => author.name)
-      .join(", ");
-
-    const formats = item.formats || {};
-
-    return makeCandidate(
-      "gutenberg",
-      item.title,
-      authors,
-      item.id,
-      `https://www.gutenberg.org/ebooks/${item.id}`,
-      {
-        gutenberg_id: item.id,
-        copyright: item.copyright,
-        languages: item.languages || [],
-        download_url:
-          formats["application/pdf"] ||
-          formats["text/html"] ||
-          formats["text/plain; charset=utf-8"] ||
-          ""
-      }
-    );
-  });
-}
-
-// ==========================================
-// GOOGLE BOOKS
-// ==========================================
-
-async function searchGoogleBooks(book) {
-  const query = [
-    `intitle:${book.title}`,
-    book.author ? `inauthor:${book.author}` : ""
-  ].filter(Boolean).join(" ");
-
-  const params = new URLSearchParams({
-    q: query,
-    maxResults: "8",
-    printType: "books"
-  });
-
-  const data = await fetchJSON(
-    `https://www.googleapis.com/books/v1/volumes?${params}`
-  );
-
-  return (data.items || []).map((item) => {
-    const info = item.volumeInfo || {};
-    const access = item.accessInfo || {};
-
-    return makeCandidate(
-      "google_books",
-      info.title,
-      info.authors || [],
-      item.id,
-      info.infoLink || "",
-      {
-        published_date: info.publishedDate || "",
-        page_count: info.pageCount || null,
-        viewability: access.viewability || "",
-        pdf_available: Boolean(access.pdf?.isAvailable)
-      }
-    );
-  });
-}
-
-// ==========================================
-// BANGLA WIKISOURCE
-// ==========================================
-
-async function searchWikisource(book) {
-  const params = new URLSearchParams({
-    action: "query",
-    list: "search",
-    srsearch: `intitle:"${book.title}"`,
-    srnamespace: "0",
-    srwhat: "title",
-    srlimit: "8",
-    format: "json",
-    origin: "*"
-  });
-
-  const data = await fetchJSON(
-    `https://bn.wikisource.org/w/api.php?${params}`
-  );
-
-  return (data.query?.search || []).map((item) => {
-    const pageTitle = item.title || "";
-
-    return makeCandidate(
-      "wikisource",
-      pageTitle,
-      "",
-      pageTitle,
-      `https://bn.wikisource.org/wiki/${encodeURIComponent(
-        pageTitle.replace(/ /g, "_")
-      )}`,
-      {
-        namespace: item.ns,
-        snippet: item.snippet || "",
-        page_size: item.size || null
-      }
-    );
-  });
-}
-
-// ==========================================
-// MATCH SCORING
-// ==========================================
-
-function scoreCandidate(book, candidate) {
-  const wantedTitle = normalize(book.title);
-  const foundTitle = normalize(candidate.title);
-
-  const wantedAuthor = normalize(book.author);
-  const foundAuthor = normalize(candidate.author);
-
-  let score = 0;
-  let titleMatch = "none";
-  let authorMatch = "unknown";
-
-  if (wantedTitle && foundTitle === wantedTitle) {
-    score += 70;
-    titleMatch = "exact";
-  } else if (
-    wantedTitle &&
-    foundTitle &&
-    (
-      foundTitle.includes(wantedTitle) ||
-      wantedTitle.includes(foundTitle)
-    )
-  ) {
-    score += 40;
-    titleMatch = "partial";
-  }
-
-  if (wantedAuthor && foundAuthor) {
-    if (
-      foundAuthor.includes(wantedAuthor) ||
-      wantedAuthor.includes(foundAuthor)
-    ) {
-      score += 20;
-      authorMatch = "match";
-    } else {
-      authorMatch = "different";
-    }
-  }
-
-  let quality = "weak";
-
-  if (score >= 70) quality = "strong";
-  else if (score >= 40) quality = "possible";
-
-  return {
-    ...candidate,
-    score,
-    title_match: titleMatch,
-    author_match: authorMatch,
-    candidate_quality: quality
-  };
-}
-
-// ==========================================
-// SOURCE EXECUTION
-// ==========================================
-
-const SEARCHERS = {
-  internet_archive: searchInternetArchive,
-  open_library: searchOpenLibrary,
-  gutenberg: searchGutenberg,
-  google_books: searchGoogleBooks,
-  wikisource: searchWikisource
+const WIKISOURCE = {
+  bn:"bn", en:"en", fr:"fr", es:"es", de:"de", it:"it", hi:"hi",
+  ar:"ar", zh:"zh", ja:"ja", pt:"pt", ru:"ru", el:"el", la:""
 };
+const SOURCES = ["internet_archive","open_library","gutenberg","google_books","wikisource"];
+const REQUIRED = ["title","author","language","category","edition_year","source","identifier","source_url","edition_ok","rights_ok","terms_ok","browser_ok","pdfjs_ok","notes"];
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
 
-async function runSource(source, book) {
-  try {
-    const candidates = await SEARCHERS[source](book);
-
-    return {
-      source,
-      status: "success",
-      candidate_count: candidates.length,
-      candidates
-    };
-  } catch (error) {
-    return {
-      source,
-      status: "error",
-      candidate_count: 0,
-      candidates: [],
-      error: error.message || String(error)
-    };
+function parseCSV(input) {
+  const lines=[]; let row=[], cell="", quoted=false;
+  input=input.replace(/^\uFEFF/,"");
+  for(let i=0;i<input.length;i++){
+    const c=input[i], n=input[i+1];
+    if(c==='"' && quoted && n==='"'){cell+='"';i++;}
+    else if(c==='"') quoted=!quoted;
+    else if(c==="," && !quoted){row.push(cell.trim());cell="";}
+    else if((c==="\n"||c==="\r")&&!quoted){
+      if(c==="\r"&&n==="\n")i++;
+      row.push(cell.trim()); if(row.some(x=>x))lines.push(row);
+      row=[];cell="";
+    } else cell+=c;
   }
+  row.push(cell.trim()); if(row.some(x=>x))lines.push(row);
+  if(quoted) throw new Error("CSV contains an unclosed quote.");
+  if(lines.length<2) throw new Error("books.csv has no records.");
+  const headers=lines[0].map(x=>x.toLowerCase());
+  const missing=REQUIRED.filter(x=>!headers.includes(x));
+  if(missing.length) throw new Error("Missing columns: "+missing.join(", "));
+  return lines.slice(1).map(v=>Object.fromEntries(headers.map((h,i)=>[h,v[i]||""]))).filter(x=>x.title);
 }
+function norm(s=""){return String(s).normalize("NFKC").toLocaleLowerCase().replace(/[\u200B-\u200D\uFEFF]/g,"").replace(/[^\p{L}\p{N}]+/gu," ").trim();}
+function esc(s){return `"${String(s??"").replace(/"/g,'""')}"`;}
+function urlParams(obj){const p=new URLSearchParams();for(const [k,v] of Object.entries(obj))if(v!==undefined&&v!==null&&v!=="")p.set(k,String(v));return p.toString();}
 
-// ==========================================
-// MAIN COVERAGE TEST
-// ==========================================
-
-async function main() {
-  console.log("OpenShelf Coverage Engine");
-  console.log(`Version: ${CONFIG.version}`);
-
-  const csvText = await fs.readFile(CONFIG.input, "utf8");
-  const books = parseCSV(csvText);
-
-  console.log(`Books loaded: ${books.length}`);
-
-  const results = [];
-
-  for (let index = 0; index < books.length; index++) {
-    const book = books[index];
-
-    console.log(
-      `\n[${index + 1}/${books.length}] ${book.title}`
-    );
-
-    const sourceResults = [];
-
-    for (const source of SOURCES) {
-      const result = await runSource(source, book);
-      sourceResults.push(result);
-
-      console.log(
-        `  ${source}: ${result.status} (${result.candidate_count})` +
-        (result.error ? ` - ${result.error}` : "")
-      );
-
-      await sleep(CONFIG.requestDelay);
+async function fetchJSON(url, source) {
+  let last;
+  for(let attempt=0;attempt<=CONFIG.retries;attempt++){
+    try{
+      const res=await fetch(url,{headers:{"User-Agent":"OpenShelf-Coverage/4.0 (free digital library research)"},signal:AbortSignal.timeout(CONFIG.timeoutMs)});
+      if(!res.ok){
+        const e=new Error(`HTTP ${res.status}`); e.status=res.status;
+        const ra=Number(res.headers.get("retry-after")); e.wait=Number.isFinite(ra)&&ra>0?ra*1000:0;
+        if([429,500,502,503,504].includes(res.status)&&attempt<CONFIG.retries){await sleep(e.wait||1800*(attempt+1));last=e;continue;}
+        throw e;
+      }
+      return await res.json();
+    }catch(e){
+      last=e;
+      if(e.status && ![429,500,502,503,504].includes(e.status))break;
+      if(attempt<CONFIG.retries) await sleep(1200*(attempt+1));
     }
-
-    const candidates = sourceResults
-      .flatMap((item) => item.candidates)
-      .map((candidate) => scoreCandidate(book, candidate))
-      .sort((a, b) => b.score - a.score);
-
-    const strongCount = candidates.filter(
-      (item) => item.candidate_quality === "strong"
-    ).length;
-
-    const possibleCount = candidates.filter(
-      (item) => item.candidate_quality === "possible"
-    ).length;
-
-    let coverageStatus = "no_candidate";
-
-    if (strongCount > 0) {
-      coverageStatus = "strong_title_match";
-    } else if (possibleCount > 0) {
-      coverageStatus = "possible_match";
-    } else if (candidates.length > 0) {
-      coverageStatus = "weak_only";
-    }
-
-    results.push({
-      ...book,
-      coverage_status: coverageStatus,
-      candidate_count: candidates.length,
-      strong_match_count: strongCount,
-      possible_match_count: possibleCount,
-      source_results: sourceResults,
-      candidates
-    });
   }
-
-  // ========================================
-  // SUMMARY
-  // ========================================
-
-  const summary = {
-    total_books: results.length,
-    books_with_candidates: results.filter(
-      (item) => item.candidate_count > 0
-    ).length,
-    no_candidate: results.filter(
-      (item) => item.coverage_status === "no_candidate"
-    ).length,
-    weak_only: results.filter(
-      (item) => item.coverage_status === "weak_only"
-    ).length,
-    possible_match: results.filter(
-      (item) => item.coverage_status === "possible_match"
-    ).length,
-    strong_title_match: results.filter(
-      (item) => item.coverage_status === "strong_title_match"
-    ).length,
-    total_candidates: results.reduce(
-      (sum, item) => sum + item.candidate_count,
-      0
-    ),
-    source_totals: {},
-    source_errors: {}
-  };
-
-  for (const source of SOURCES) {
-    summary.source_totals[source] = results.reduce(
-      (sum, book) =>
-        sum +
-        (book.source_results.find(
-          (item) => item.source === source
-        )?.candidate_count || 0),
-      0
-    );
-
-    summary.source_errors[source] = results.reduce(
-      (sum, book) => {
-        const result = book.source_results.find(
-          (item) => item.source === source
-        );
-
-        return sum + (result?.status === "error" ? 1 : 0);
-      },
-      0
-    );
-  }
-
-  const output = {
-    project: "OpenShelf",
-    version: CONFIG.version,
-    generated_at: new Date().toISOString(),
-    rights_verified: false,
-    pdf_verified: false,
-    summary,
-    results
-  };
-
-  await fs.writeFile(
-    CONFIG.jsonOutput,
-    JSON.stringify(output, null, 2),
-    "utf8"
-  );
-
-  // ========================================
-  // CSV REPORT
-  // ========================================
-
-  const csvRows = [
-    [
-      ...REQUIRED_COLUMNS,
-      "coverage_status",
-      "candidate_count",
-      "strong_match_count",
-      "possible_match_count",
-      "best_match_source",
-      "best_match_title",
-      "best_match_author",
-      "best_match_score",
-      "best_match_url",
-      ...SOURCES.map((source) => `${source}_count`),
-      ...SOURCES.map((source) => `${source}_error`)
-    ]
-  ];
-
-  for (const book of results) {
-    const best = book.candidates[0] || {};
-
-    const row = [
-      ...REQUIRED_COLUMNS.map((column) => book[column] || ""),
-      book.coverage_status,
-      book.candidate_count,
-      book.strong_match_count,
-      book.possible_match_count,
-      best.source || "",
-      best.title || "",
-      best.author || "",
-      best.score ?? "",
-      best.url || ""
-    ];
-
-    for (const source of SOURCES) {
-      const item = book.source_results.find(
-        (result) => result.source === source
-      );
-
-      row.push(item?.candidate_count || 0);
-    }
-
-    for (const source of SOURCES) {
-      const item = book.source_results.find(
-        (result) => result.source === source
-      );
-
-      row.push(item?.error || "");
-    }
-
-    csvRows.push(row);
-  }
-
-  const escapeCSV = (value) => {
-    const text = String(value ?? "");
-    return `"${text.replace(/"/g, '""')}"`;
-  };
-
-  const csvOutput = csvRows
-    .map((row) => row.map(escapeCSV).join(","))
-    .join("\n");
-
-  await fs.writeFile(
-    CONFIG.csvOutput,
-    "\uFEFF" + csvOutput,
-    "utf8"
-  );
-
-  console.log("\n========== COVERAGE SUMMARY ==========");
-  console.log(JSON.stringify(summary, null, 2));
-  console.log("\nFiles generated:");
-  console.log(`- ${CONFIG.jsonOutput}`);
-  console.log(`- ${CONFIG.csvOutput}`);
-  console.log("\nRights verified: NO");
-  console.log("PDF verified: NO");
-  console.log("Coverage test completed.");
+  throw new Error(`${source}: ${last?.message||"request failed"}`);
 }
+function candidate(source,title,author,id,url,extra={}) {
+  return {source,title:String(title||""),author:Array.isArray(author)?author.join("; "):String(author||""),identifier:String(id||""),url:String(url||""),...extra};
+}
+async function ia(b){
+  const p=urlParams({q:`title:"${b.title.replace(/"/g,"")}" AND mediatype:texts`,fl:"identifier,title,creator,year,collection,licenseurl",rows:CONFIG.perSourceLimit,output:"json"});
+  const d=await fetchJSON(`https://archive.org/advancedsearch.php?${p}`,"Internet Archive");
+  return (d.response?.docs||[]).map(x=>candidate("internet_archive",x.title,x.creator,x.identifier,`https://archive.org/details/${encodeURIComponent(x.identifier||"")}`,{year:x.year||"",collection:x.collection||[],license_url:x.licenseurl||""}));
+}
+async function ol(b){
+  const p=urlParams({title:b.title,author:b.author,limit:CONFIG.perSourceLimit});
+  const d=await fetchJSON(`https://openlibrary.org/search.json?${p}`,"Open Library");
+  return (d.docs||[]).map(x=>candidate("open_library",x.title,x.author_name||[],x.key,`https://openlibrary.org${x.key||""}`,{first_publish_year:x.first_publish_year||null,edition_count:x.edition_count||0,isbn:x.isbn?.[0]||"",language_codes:x.language||[]}));
+}
+async function gutenberg(b){
+  const p=urlParams({search:[b.title,b.author].filter(Boolean).join(" ")});
+  const d=await fetchJSON(`https://gutendex.com/books/?${p}`,"Gutendex");
+  return (d.results||[]).slice(0,CONFIG.perSourceLimit).map(x=>{
+    const fm=x.formats||{};
+    return candidate("gutenberg",x.title,(x.authors||[]).map(a=>a.name),x.id,`https://www.gutenberg.org/ebooks/${x.id}`,{copyright:x.copyright,languages:x.languages||[],download_url:fm["text/html"]||fm["text/plain; charset=utf-8"]||fm["application/pdf"]||"",free_access_signal:x.copyright===false});
+  });
+}
+async function google(b){
+  const q=[`intitle:${b.title}`,b.author?`inauthor:${b.author}`:""].filter(Boolean).join(" ");
+  const p=urlParams({q,maxResults:CONFIG.perSourceLimit,printType:"books"});
+  const d=await fetchJSON(`https://www.googleapis.com/books/v1/volumes?${p}`,"Google Books");
+  return (d.items||[]).map(x=>{
+    const v=x.volumeInfo||{},a=x.accessInfo||{};
+    return candidate("google_books",v.title,v.authors||[],x.id,v.infoLink||"",{published_date:v.publishedDate||"",page_count:v.pageCount||null,viewability:a.viewability||"",pdf_available:!!a.pdf?.isAvailable,free_access_signal:a.viewability==="ALL_PAGES"||a.pdf?.isAvailable===true});
+  });
+}
+async function wiki(b){
+  const code=WIKISOURCE[b.language];
+  if(code===undefined) return [];
+  const host=code?`${code}.wikisource.org`:"wikisource.org";
+  const p=urlParams({action:"query",list:"search",srsearch:`intitle:"${b.title}"`,srnamespace:0,srwhat:"title",srlimit:CONFIG.perSourceLimit,format:"json",origin:"*"});
+  const d=await fetchJSON(`https://${host}/w/api.php?${p}`,"Wikisource");
+  return (d.query?.search||[]).map(x=>candidate("wikisource",x.title,"",x.title,`https://${host}/wiki/${encodeURIComponent(x.title.replace(/ /g,"_"))}`,{snippet:x.snippet||"",free_access_signal:true}));
+}
+const SEARCH={internet_archive:ia,open_library:ol,gutenberg,google_books:google,wikisource:wiki};
 
-main().catch((error) => {
-  console.error("Coverage test failed:", error);
-  process.exitCode = 1;
-});
-  
+async function mapLimit(items,limit,fn){
+  const out=new Array(items.length);let next=0;
+  const workers=Array.from({length:Math.min(limit,items.length)},async()=>{
+    while(true){const i=next++;if(i>=items.length)return;try{out[i]=await fn(items[i],i);}catch(e){out[i]={error:e.message};}}
+  });
+  await Promise.all(workers);return out;
+}
+function score(book,c){
+  const bt=norm(book.title),ct=norm(c.title),ba=norm(book.author),ca=norm(c.author);
+  let s=0,tm="none",am="unknown";
+  if(bt&&ct===bt){s+=65;tm="exact";}
+  else if(bt&&ct&&(ct.includes(bt)||bt.includes(ct))&&Math.min(bt.length,ct.length)/Math.max(bt.length,ct.length)>.62){s+=30;tm="partial";}
+  if(ba&&ca){
+    if(ca===ba||ca.includes(ba)||ba.includes(ca)){s+=25;am="match";}
+    else am="different";
+  }
+  if(c.free_access_signal)s+=5;
+  return {...c,score:s,title_match:tm,author_match:am,candidate_quality:s>=85&&am!=="different"?"strong":s>=35?"possible":"weak",rights_status:"needs_manual_verification",reader_approved:false};
+}
+function dedupe(candidates){
+  const seen=new Set(),out=[];
+  for(const c of candidates){
+    const key=c.source+":"+((c.identifier||"").toLowerCase()||norm(c.title)+"|"+norm(c.author));
+    if(!seen.has(key)){seen.add(key);out.push(c);}
+  }
+  return out.sort((a,b)=>b.score-a.score);
+}
+async function main(){
+  console.log(`OpenShelf Integrated Coverage ${CONFIG.version}`);
+  const books=parseCSV(await fs.readFile(CONFIG.input,"utf8"));
+  console.log(`Loaded ${books.length} multilingual book test records.`);
+  const tasks=books.flatMap((book,bi)=>SOURCES.map(source=>({book,bi,source})));
+  const taskResults=await mapLimit(tasks,CONFIG.concurrency,async(t)=>{
+    await sleep(100); // small stagger; bounded global concurrency
+    try{return {bi:t.bi,source:t.source,status:"success",candidates:await SEARCH[t.source](t.book)};}
+    catch(e){return {bi:t.bi,source:t.source,status:"error",error:e.message,candidates:[]};}
+  });
+  const results=books.map((book,i)=>{
+    const sr=taskResults.filter(x=>x.bi===i);
+    const candidates=dedupe(sr.flatMap(x=>x.candidates||[]).map(c=>score(book,c)));
+    const strong=candidates.filter(x=>x.candidate_quality==="strong").length;
+    const possible=candidates.filter(x=>x.candidate_quality==="possible").length;
+    return {...book,coverage_status:strong?"strong_candidate":possible?"possible_candidate":candidates.length?"weak_candidate":"no_candidate",
+      candidate_count:candidates.length,strong_match_count:strong,possible_match_count:possible,
+      source_results:sr.map(x=>({source:x.source,status:x.status,candidate_count:x.candidates?.length||0,error:x.error||""})),candidates};
+  });
+  const summary={total_books:results.length,language_count:new Set(results.map(x=>x.language)).size,
+    books_with_candidates:results.filter(x=>x.candidate_count).length,no_candidate:results.filter(x=>!x.candidate_count).length,
+    total_candidates:results.reduce((n,x)=>n+x.candidate_count,0),
+    source_totals:Object.fromEntries(SOURCES.map(s=>[s,taskResults.filter(x=>x.source===s).reduce((n,x)=>n+(x.candidates?.length||0),0)])),
+    source_errors:Object.fromEntries(SOURCES.map(s=>[s,taskResults.filter(x=>x.source===s&&x.status==="error").length])),
+    free_access_signals:results.reduce((n,b)=>n+b.candidates.filter(c=>c.free_access_signal).length,0),
+    rights_verified:false,reader_approved:0};
+  const output={project:"OpenShelf",version:CONFIG.version,generated_at:new Date().toISOString(),
+    policy:"Free-to-Read priority; access signals are not legal clearance.",rights_verified:false,pdf_verified:false,summary,results};
+  await fs.writeFile(CONFIG.jsonOutput,JSON.stringify(output,null,2),"utf8");
+  const cols=[...REQUIRED,"coverage_status","candidate_count","strong_match_count","possible_match_count","best_match_source","best_match_title","best_match_author","best_match_score","best_match_url","free_access_signal_count","source_errors"];
+  const csv=[cols.map(esc).join(",")];
+  for(const b of results){
+    const best=b.candidates[0]||{};
+    csv.push([...REQUIRED.map(k=>b[k]||""),b.coverage_status,b.candidate_count,b.strong_match_count,b.possible_match_count,best.source||"",best.title||"",best.author||"",best.score??"",best.url||"",b.candidates.filter(c=>c.free_access_signal).length,b.source_results.filter(x=>x.status==="error").map(x=>`${x.source}:${x.error}`).join(" | ")].map(esc).join(","));
+  }
+  await fs.writeFile(CONFIG.csvOutput,"\uFEFF"+csv.join("\n"),"utf8");
+  const md=[
+    "# OpenShelf Integrated Coverage Report","",
+    `- Generated: ${output.generated_at}`,`- Version: ${CONFIG.version}`,
+    `- Books tested: ${summary.total_books}`,`- Languages: ${summary.language_count}`,
+    `- Books with candidates: ${summary.books_with_candidates}`,`- No candidate: ${summary.no_candidate}`,
+    `- Candidate records: ${summary.total_candidates}`,`- Free-access signals (not legal approval): ${summary.free_access_signals}`,
+    "- Rights verified: NO","- Reader approved: 0","",
+    "## Source summary","",
+    "| Source | Candidates | Errors |","|---|---:|---:|",
+    ...SOURCES.map(s=>`| ${s} | ${summary.source_totals[s]} | ${summary.source_errors[s]} |`),
+    "","## Important","A free-access signal, public scan, API result, or downloadable file is not by itself proof of worldwide redistribution rights. All candidates remain `needs_manual_verification`; none is Reader-approved by this automated test.","",
+    "## Per-language coverage","",
+    ...[...new Set(results.map(x=>x.language))].sort().map(lang=>{const a=results.filter(x=>x.language===lang);return `- ${lang}: ${a.length} books, ${a.filter(x=>x.candidate_count).length} with candidates, ${a.filter(x=>!x.candidate_count).length} without candidates`;})
+  ].join("\n");
+  await fs.writeFile(CONFIG.reportOutput,md,"utf8");
+  console.log(JSON.stringify(summary,null,2));
+  console.log(`Created ${CONFIG.jsonOutput}, ${CONFIG.csvOutput}, ${CONFIG.reportOutput}`);
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

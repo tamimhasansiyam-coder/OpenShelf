@@ -1,6 +1,5 @@
-
-title,author,language,category,edition_year,source,identifier,source_url,edition_ok,rights_ok,terms_ok,browser_ok,pdfjs_ok,notes
-বর্ণপরিচয়,ঈশ্বরচন্দ্র বিদ্যাসাগর,bn,classic,1876,wikisource,বর্ণপরিচয়_(দ্বিতীয়_ভাগ,_১৮৭৬),https://bn.wikisource.org/wiki/বর্ণপরিচয়_(দ্বিতীয়_ভাগ,_১৮৭৬),,,,,,নির্দিষ্ট সংস্করণ ও লাইসেন্স যাচাই
+﻿title,author,language,category,edition_year,source,identifier,source_url,edition_ok,rights_ok,terms_ok,browser_ok,pdfjs_ok,notes
+বর্ণপরিচয়,ঈশ্বরচন্দ্র বিদ্যাসাগর,bn,classic,1876,,,,,,,,,নির্দিষ্ট সংস্করণ ও লাইসেন্স যাচাই
 আনন্দমঠ,বঙ্কিমচন্দ্র চট্টোপাধ্যায়,bn,classic,1882,,,,,,,,,
 কপালকুণ্ডলা,বঙ্কিমচন্দ্র চট্টোপাধ্যায়,bn,classic,1866,,,,,,,,,
 দেবদাস,শরৎচন্দ্র চট্টোপাধ্যায়,bn,classic,1917,,,,,,,,,
@@ -11,7 +10,7 @@ title,author,language,category,edition_year,source,identifier,source_url,edition
 সোনার তরী,রবীন্দ্রনাথ ঠাকুর,bn,poetry,1894,,,,,,,,,
 আবোল তাবোল,সুকুমার রায়,bn,children,1923,,,,,,,,,
 রাজকাহিনী,অবনীন্দ্রনাথ ঠাকুর,bn,children,1909,,,,,,,,,
-সুলতানার স্বপ্ন,বেগম রোকেয়া,bn,classic,1922,,,,,,,,,,বাংলা সংস্করণ ও নির্দিষ্ট উৎস যাচাই
+সুলতানার স্বপ্ন,বেগম রোকেয়া,bn,classic,1905,,,,,,,,,
 অগ্নিবীণা,কাজী নজরুল ইসলাম,bn,poetry,1922,,,,,,,,,
 বিষের বাঁশী,কাজী নজরুল ইসলাম,bn,poetry,1924,,,,,,,,,
 পথের পাঁচালী,বিভূতিভূষণ বন্দ্যোপাধ্যায়,bn,novel,1929,,,,,,,,,
@@ -26,7 +25,33 @@ title,author,language,category,edition_year,source,identifier,source_url,edition
 হুতোম প্যাঁচার নকশা,কালীপ্রসন্ন সিংহ,bn,classic,1862,,,,,,,,,
 মেঘনাদবধ কাব্য,মাইকেল মধুসূদন দত্ত,bn,poetry,1861,,,,,,,,,
 নীলদর্পণ,দীনবন্ধু মিত্র,bn,drama,1860,,,,,,,,,
-রবিনসন ক্রুসো,ড্যানিয়েল ডিফো,bn,translation,1719,,,,,,,,,,বাংলা অনুবাদ ও অনুবাদকের অধিকার যাচাই
-গালিভারের ভ্রমণ,জোনাথন সুইফট,bn,translation,1726,,,,,,,,,,বাংলা অনুবাদ ও অনুবাদকের অধিকার যাচাই
+রবিনসন ক্রুসো,ড্যানিয়েল ডিফো,bn,translation,1719,,,,,,,,,বাংলা অনুবাদ ও অনুবাদকের অধিকার যাচাই
+গালিভারের ভ্রমণ,জোনাথন সুইফট,bn,translation,1726,,,,,,,,,বাংলা অনুবাদ ও অনুবাদকের অধিকার যাচাই
 ব্যবহারিক বাংলা অভিধান,বাংলা একাডেমি,bn,reference,,,,,,,,,,নির্দিষ্ট সংস্করণ ও কপিরাইট যাচাই
 উচ্চমাধ্যমিক পদার্থবিজ্ঞান প্রথম পত্র,নির্ধারিত লেখকগণ,bn,textbook,,,,,,,,,,বোর্ড সংস্করণ ও কপিরাইট যাচাই
+Robinson Crusoe,Daniel Defoe,en,novel,1719,,,,,,,,,
+Gulliver's Travels,Jonathan Swift,en,satire,1726,,,,,,,,,
+The Republic,Plato,en,philosophy,,,,,,,,,,
+Pride and Prejudice,Jane Austen,en,novel,1813,,,,,,,,,
+Don Quixote,Miguel de Cervantes,es,novel,1605,,,,,,,,,
+Les Misérables,Victor Hugo,fr,novel,1862,,,,,,,,,
+Le Petit Prince,Antoine de Saint-Exupéry,fr,fiction,1943,,,,,,,,,
+ألف ليلة وليلة,مجهول,ar,folktale,,,,,,,,,,
+كليلة ودمنة,ابن المقفع,ar,fable,750,,,,,,,,,
+गोदान,मुंशी प्रेमचंद,hi,novel,1936,,,,,,,,,
+गबन,मुंशी प्रेमचंद,hi,novel,1931,,,,,,,,,
+西游记,吴承恩,zh,novel,1592,,,,,,,,,
+三国演义,罗贯中,zh,novel,1522,,,,,,,,,
+吾輩は猫である,夏目漱石,ja,novel,1905,,,,,,,,,
+坊っちゃん,夏目漱石,ja,novel,1906,,,,,,,,,
+Faust,Johann Wolfgang von Goethe,de,drama,1808,,,,,,,,,
+The Origin of Species,Charles Darwin,en,science,1859,,,,,,,,,
+Elements,Euclid,en,mathematics,,,,,,,,,,
+A Brief History of Time,Stephen Hawking,en,science,1988,,,,,,,,,
+Principia Mathematica,Isaac Newton,la,science,1687,,,,,,,,,
+The Art of War,Sun Tzu,zh,military_classic,,,,,,,,,,
+Meditations,Marcus Aurelius,en,philosophy,,,,,,,,,,
+The Canterbury Tales,Geoffrey Chaucer,en,poetry,1400,,,,,,,,,
+Divine Comedy,Dante Alighieri,it,poetry,1320,,,,,,,,,
+The Bible,Various authors,en,religion,,,,,,,,,,
+The Quran,Various authors,ar,religion,,,,,,,,,,
