@@ -120,13 +120,9 @@ export async function onRequestGet(context) {
 
   searchParams.set("q", query);
 
-  if (language) {
-    searchParams.set("lang", language);
-    searchParams.set(
-      "language",
-      ALLOWED_LANGUAGES[language]
-    );
-  }
+ if (language) {
+  searchParams.set("lang", language);
+}
 
   searchParams.set("limit", String(limit));
 
