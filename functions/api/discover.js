@@ -3,6 +3,7 @@ const OPEN_LIBRARY_API = "https://openlibrary.org/search.json";
 
 const MAX_LIMIT = 20;
 const DEFAULT_LIMIT = 10;
+const MIN_MATCH_SCORE = 35;
 
 const FIELDS = [
   "key",
@@ -45,60 +46,79 @@ function normalize(value) {
     .trim();
 }
 
-function scoreBook(book, query, author) {
+function scoreBook(book, titleTerms, author) {
   const title = normalize(book.title);
-  const expectedTitle = normalize(query);
-
-  const authors = (book.author_name || [])
-    .map(normalize);
-
+  const authors = (book.author_name || []).map(normalize);
   const expectedAuthor = normalize(author);
 
-  let score = 0;
+  let titleScore = 0;
+  let titleReason = null;
+
+  for (const term of titleTerms) {
+    const expected = normalize(term);
+
+    if (!expected) continue;
+
+    if (title === expected) {
+      titleScore = Math.max(titleScore, 60);
+      titleReason = "exact_title";
+    } else if (
+      title.includes(expected) ||
+      expected.includes(title)
+    ) {
+      titleScore = Math.max(titleScore, 30);
+
+      if (!titleReason) {
+        titleReason = "partial_title";
+      }
+    }
+  }
+
+  let authorScore = 0;
+  let authorReason = null;
+
+  if (expectedAuthor && authors.includes(expectedAuthor)) {
+    if (authors.length === 1) {
+      authorScore = 35;
+      authorReason = "exact_single_author";
+    } else {
+      authorScore = 18;
+      authorReason = "co_author_match";
+    }
+  }
+
+  const hasBengaliLanguage =
+    (book.language || []).includes("ben");
+
+  const languageScore = hasBengaliLanguage ? 10 : 0;
+
+  const publicationScore = book.first_publish_year ? 2 : 0;
+
   const reasons = [];
 
-  if (title === expectedTitle) {
-    score += 60;
-    reasons.push("exact_title");
-  } else if (
-    expectedTitle &&
-    (title.includes(expectedTitle) ||
-     expectedTitle.includes(title))
-  ) {
-    score += 35;
-    reasons.push("partial_title");
+  if (titleReason) reasons.push(titleReason);
+  if (authorReason) reasons.push(authorReason);
+
+  if (hasBengaliLanguage) {
+    reasons.push("work_has_bengali_language_metadata");
   }
 
-  if (
-    expectedAuthor &&
-    authors.some(name =>
-      name === expectedAuthor ||
-      name.includes(expectedAuthor) ||
-      expectedAuthor.includes(name)
-    )
-  ) {
-    score += 30;
-    reasons.push("author_match");
-  }
-
-  if ((book.language || []).includes("ben")) {
-    score += 10;
-    reasons.push("bengali_edition");
-  }
-
-  if (book.first_publish_year) {
-    score += 5;
+  if (publicationScore) {
     reasons.push("publication_data");
   }
 
   return {
-    score,
+    score:
+      titleScore +
+      authorScore +
+      languageScore +
+      publicationScore,
     reasons
   };
 }
 
-function normalizeBook(book, query, author) {
-  const match = scoreBook(book, query, author);
+function normalizeBook(book, titleTerms, author) {
+  const match = scoreBook(book, titleTerms, author);
   const key = clean(book.key);
 
   return {
@@ -115,7 +135,7 @@ function normalizeBook(book, query, author) {
     cover_url: book.cover_i
       ? `https://covers.openlibrary.org/b/id/${book.cover_i}-M.jpg`
       : null,
-    edition_ids: book.edition_key || [],
+    edition_ids: (book.edition_key || []).slice(0, 20),
     languages: book.language || [],
     isbn: (book.isbn || []).slice(0, 5),
     internet_archive_ids: (book.ia || []).slice(0, 5),
@@ -145,7 +165,7 @@ async function searchOpenLibrary(term, language, limit) {
     {
       headers: {
         "Accept": "application/json",
-        "User-Agent": "OpenShelf/1.1"
+        "User-Agent": "OpenShelf/1.2"
       },
       signal: AbortSignal.timeout(12000)
     }
@@ -204,8 +224,8 @@ export async function onRequestGet(context) {
   }
 
   if (
-    alternatives.some(term => term.length > 150) ||
-    alternatives.length > 5
+    alternatives.length > 5 ||
+    alternatives.some(term => term.length > 150)
   ) {
     return jsonResponse({
       success: false,
@@ -224,8 +244,7 @@ export async function onRequestGet(context) {
 
     const candidates = new Map();
 
-    responses.forEach((data, index) => {
-      const term = terms[index];
+    responses.forEach(data => {
       const docs = Array.isArray(data.docs) ? data.docs : [];
 
       for (const book of docs) {
@@ -233,7 +252,7 @@ export async function onRequestGet(context) {
 
         const candidate = normalizeBook(
           book,
-          term,
+          terms,
           author
         );
 
@@ -248,26 +267,31 @@ export async function onRequestGet(context) {
       }
     });
 
-    const results = [...candidates.values()]
-      .sort((a, b) => b.match_score - a.match_score)
-      .slice(0, limit);
+    const matched = [...candidates.values()]
+      .filter(book => book.match_score >= MIN_MATCH_SCORE)
+      .sort((a, b) => b.match_score - a.match_score);
+
+    const results = matched.slice(0, limit);
 
     return jsonResponse({
       success: true,
       api: "OpenShelf Discovery API",
-      version: "1.1.0",
+      version: "1.2.0",
       source: "Open Library",
       query,
       author: author || null,
       alternative_queries: alternatives,
       language: language || null,
+      search_methods: terms,
       total_found: responses.reduce(
         (sum, data) =>
           sum + (data.numFound ?? data.num_found ?? 0),
         0
       ),
       unique_candidates: candidates.size,
+      matched_candidates: matched.length,
       returned: results.length,
+      minimum_match_score: MIN_MATCH_SCORE,
       results
     });
 
@@ -279,4 +303,4 @@ export async function onRequestGet(context) {
       message: error.message
     }, 502);
   }
-      }
+}
