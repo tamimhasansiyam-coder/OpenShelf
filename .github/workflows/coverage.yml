@@ -1,0 +1,38 @@
+
+name: OpenShelf Coverage Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    name: Search 30 Books
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Run Coverage Search
+        run: node openshelf-coverage.mjs
+
+      - name: Upload Coverage Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openshelf-coverage-results
+          path: |
+            results.csv
+            results.json
+          if-no-files-found: warn
+          retention-days: 30
+          
