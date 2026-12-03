@@ -1,5 +1,5 @@
 
-name: OpenShelf Coverage Test
+name: OpenShelf Integrated Coverage Test
 
 on:
   workflow_dispatch:
@@ -9,9 +9,9 @@ permissions:
 
 jobs:
   coverage:
-    name: Search 30 Books
+    name: Multilingual Coverage Search
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     steps:
       - name: Checkout Repository
@@ -22,17 +22,18 @@ jobs:
         with:
           node-version: 20
 
-      - name: Run Coverage Search
+      - name: Run Integrated Coverage
         run: node openshelf-coverage.mjs
 
       - name: Upload Coverage Results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: openshelf-coverage-results
+          name: openshelf-integrated-coverage-results
           path: |
             results.csv
             results.json
+            coverage-report.md
           if-no-files-found: warn
           retention-days: 30
           
