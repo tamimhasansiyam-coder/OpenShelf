@@ -1,16 +1,24 @@
 
 const OPEN_LIBRARY_API = "https://openlibrary.org/search.json";
 
-const ALLOWED_LANGUAGES = {
-  bn: "ben",
-  en: "eng",
-  hi: "hin",
-  ur: "urd"
-};
-
 const MAX_LIMIT = 20;
 const DEFAULT_LIMIT = 10;
-const CACHE_SECONDS = 1800;
+
+const FIELDS = [
+  "key",
+  "title",
+  "author_name",
+  "first_publish_year",
+  "edition_count",
+  "cover_i",
+  "edition_key",
+  "language",
+  "isbn",
+  "ia",
+  "has_fulltext",
+  "ebook_access",
+  "public_scan_b"
+].join(",");
 
 function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data, null, 2), {
@@ -20,7 +28,7 @@ function jsonResponse(data, status = 200) {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type",
-      "Cache-Control": `public, max-age=${CACHE_SECONDS}`
+      "Cache-Control": "public, max-age=1800"
     }
   });
 }
@@ -29,43 +37,125 @@ function clean(value) {
   return String(value || "").trim();
 }
 
-function normalizeBook(book) {
-  const workKey = clean(book.key);
+function normalize(value) {
+  return clean(value)
+    .toLowerCase()
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function scoreBook(book, query, author) {
+  const title = normalize(book.title);
+  const expectedTitle = normalize(query);
+
+  const authors = (book.author_name || [])
+    .map(normalize);
+
+  const expectedAuthor = normalize(author);
+
+  let score = 0;
+  const reasons = [];
+
+  if (title === expectedTitle) {
+    score += 60;
+    reasons.push("exact_title");
+  } else if (
+    expectedTitle &&
+    (title.includes(expectedTitle) ||
+     expectedTitle.includes(title))
+  ) {
+    score += 35;
+    reasons.push("partial_title");
+  }
+
+  if (
+    expectedAuthor &&
+    authors.some(name =>
+      name === expectedAuthor ||
+      name.includes(expectedAuthor) ||
+      expectedAuthor.includes(name)
+    )
+  ) {
+    score += 30;
+    reasons.push("author_match");
+  }
+
+  if ((book.language || []).includes("ben")) {
+    score += 10;
+    reasons.push("bengali_edition");
+  }
+
+  if (book.first_publish_year) {
+    score += 5;
+    reasons.push("publication_data");
+  }
+
+  return {
+    score,
+    reasons
+  };
+}
+
+function normalizeBook(book, query, author) {
+  const match = scoreBook(book, query, author);
+  const key = clean(book.key);
 
   return {
     source: "open_library",
     type: "external_candidate",
     title: clean(book.title),
-    authors: Array.isArray(book.author_name)
-      ? book.author_name
-      : [],
+    authors: book.author_name || [],
     first_publish_year: book.first_publish_year || null,
     edition_count: book.edition_count || 0,
-    work_id: workKey,
-    work_url: workKey
-      ? `https://openlibrary.org${workKey}`
+    work_id: key,
+    work_url: key
+      ? `https://openlibrary.org${key}`
       : null,
     cover_url: book.cover_i
       ? `https://covers.openlibrary.org/b/id/${book.cover_i}-M.jpg`
       : null,
-    edition_ids: Array.isArray(book.edition_key)
-      ? book.edition_key
-      : [],
-    languages: Array.isArray(book.language)
-      ? book.language
-      : [],
-    isbn: Array.isArray(book.isbn)
-      ? book.isbn.slice(0, 5)
-      : [],
-    internet_archive_ids: Array.isArray(book.ia)
-      ? book.ia.slice(0, 5)
-      : [],
+    edition_ids: book.edition_key || [],
+    languages: book.language || [],
+    isbn: (book.isbn || []).slice(0, 5),
+    internet_archive_ids: (book.ia || []).slice(0, 5),
     has_fulltext: Boolean(book.has_fulltext),
     ebook_access: book.ebook_access || null,
-    public_scan: Boolean(book.public_scan_b),
+    public_scan: Boolean(book.public_scan),
+    match_score: match.score,
+    match_reasons: match.reasons,
     rights_verified: false,
     reader_approved: false
   };
+}
+
+async function searchOpenLibrary(term, language, limit) {
+  const params = new URLSearchParams();
+
+  params.set("q", term);
+  params.set("limit", String(limit));
+  params.set("fields", FIELDS);
+
+  if (language) {
+    params.set("lang", language);
+  }
+
+  const response = await fetch(
+    `${OPEN_LIBRARY_API}?${params.toString()}`,
+    {
+      headers: {
+        "Accept": "application/json",
+        "User-Agent": "OpenShelf/1.1"
+      },
+      signal: AbortSignal.timeout(12000)
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(`Open Library HTTP ${response.status}`);
+  }
+
+  return response.json();
 }
 
 export async function onRequestOptions() {
@@ -84,7 +174,13 @@ export async function onRequestGet(context) {
   const url = new URL(context.request.url);
 
   const query = clean(url.searchParams.get("q"));
+  const author = clean(url.searchParams.get("author"));
   const language = clean(url.searchParams.get("lang")).toLowerCase();
+
+  const alternatives = url.searchParams
+    .getAll("alt")
+    .map(clean)
+    .filter(Boolean);
 
   const requestedLimit = Number(url.searchParams.get("limit"));
 
@@ -95,118 +191,92 @@ export async function onRequestGet(context) {
   if (!query) {
     return jsonResponse({
       success: false,
-      source: "Open Library",
       error: "Missing search query",
       message: "Use ?q=book-title"
     }, 400);
   }
 
-  if (query.length > 150) {
+  if (query.length > 150 || author.length > 150) {
     return jsonResponse({
       success: false,
-      error: "Search query is too long"
+      error: "Search text is too long"
     }, 400);
   }
 
-  if (language && !ALLOWED_LANGUAGES[language]) {
+  if (
+    alternatives.some(term => term.length > 150) ||
+    alternatives.length > 5
+  ) {
     return jsonResponse({
       success: false,
-      error: "Unsupported language",
-      supported_languages: Object.keys(ALLOWED_LANGUAGES)
+      error: "Invalid alternative search terms"
     }, 400);
   }
 
-  const searchParams = new URLSearchParams();
-
-  searchParams.set("q", query);
-
- if (language) {
-  searchParams.set("lang", language);
-}
-
-  searchParams.set("limit", String(limit));
-
-  searchParams.set(
-    "fields",
-    [
-      "key",
-      "title",
-      "author_name",
-      "author_key",
-      "first_publish_year",
-      "edition_count",
-      "cover_i",
-      "edition_key",
-      "language",
-      "isbn",
-      "ia",
-      "has_fulltext",
-      "ebook_access",
-      "public_scan_b"
-    ].join(",")
-  );
-
-  const apiUrl = `${OPEN_LIBRARY_API}?${searchParams.toString()}`;
+  const terms = [...new Set([query, ...alternatives])];
 
   try {
-    const response = await fetch(apiUrl, {
-      headers: {
-        "Accept": "application/json",
-        "User-Agent": "OpenShelf/1.0 (book discovery)"
-      },
-      signal: AbortSignal.timeout(12000)
+    const responses = await Promise.all(
+      terms.map(term =>
+        searchOpenLibrary(term, language, limit)
+      )
+    );
+
+    const candidates = new Map();
+
+    responses.forEach((data, index) => {
+      const term = terms[index];
+      const docs = Array.isArray(data.docs) ? data.docs : [];
+
+      for (const book of docs) {
+        if (!book.key) continue;
+
+        const candidate = normalizeBook(
+          book,
+          term,
+          author
+        );
+
+        const existing = candidates.get(book.key);
+
+        if (
+          !existing ||
+          candidate.match_score > existing.match_score
+        ) {
+          candidates.set(book.key, candidate);
+        }
+      }
     });
 
-    if (!response.ok) {
-      return jsonResponse({
-        success: false,
-        source: "Open Library",
-        error: "External API request failed",
-        upstream_status: response.status
-      }, 502);
-    }
-
-    const data = await response.json();
-
-    const rawBooks = Array.isArray(data.docs)
-      ? data.docs
-      : [];
-
-    const seen = new Set();
-
-    const results = rawBooks
-      .map(normalizeBook)
-      .filter(book => {
-        if (!book.work_id || seen.has(book.work_id)) {
-          return false;
-        }
-
-        seen.add(book.work_id);
-        return true;
-      });
+    const results = [...candidates.values()]
+      .sort((a, b) => b.match_score - a.match_score)
+      .slice(0, limit);
 
     return jsonResponse({
       success: true,
       api: "OpenShelf Discovery API",
-      version: "1.0.0",
+      version: "1.1.0",
       source: "Open Library",
       query,
+      author: author || null,
+      alternative_queries: alternatives,
       language: language || null,
-      total_found: data.numFound ?? data.num_found ?? 0,
+      total_found: responses.reduce(
+        (sum, data) =>
+          sum + (data.numFound ?? data.num_found ?? 0),
+        0
+      ),
+      unique_candidates: candidates.size,
       returned: results.length,
       results
     });
 
   } catch (error) {
-    const isTimeout = error.name === "TimeoutError";
-
     return jsonResponse({
       success: false,
       source: "Open Library",
-      error: isTimeout
-        ? "External API request timed out"
-        : "Unable to connect to Open Library",
+      error: "Discovery request failed",
       message: error.message
-    }, 504);
+    }, 502);
   }
-}
+      }
