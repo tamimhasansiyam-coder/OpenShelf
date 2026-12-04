@@ -1,5 +1,4 @@
-
-name: OpenShelf Integrated Coverage and Discovery Engine
+name: OpenShelf Integrated Discovery and Verification
 
 on:
   workflow_dispatch:
@@ -8,12 +7,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: openshelf-integrated-coverage
+  group: openshelf-discovery-verification
   cancel-in-progress: false
 
 jobs:
   coverage:
-    name: Multilingual Book Coverage Test
+    name: Multilingual Discovery and Verification
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -26,24 +25,24 @@ jobs:
         with:
           node-version: 20
 
-      - name: Validate Project Files
+      - name: Validate Catalog and Engine
         run: |
           test -s books.csv
           test -s openshelf-engine.mjs
-          echo "Project files validated successfully."
+          node --check openshelf-engine.mjs
+          echo "Catalog and engine validation passed."
 
-      - name: Run Integrated Coverage Engine
+      - name: Run Integrated Engine
         run: node openshelf-engine.mjs
 
-      - name: Upload Coverage Results
+      - name: Upload Results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: openshelf-integrated-coverage-results
+          name: openshelf-discovery-verification-v5-1
           path: |
             results.json
             results.csv
             coverage-report.md
           if-no-files-found: warn
           retention-days: 30
-          
