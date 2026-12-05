@@ -1,3 +1,4 @@
+
 name: OpenShelf Integrated Discovery and Verification
 
 on:
@@ -33,16 +34,19 @@ jobs:
           echo "Catalog and engine validation passed."
 
       - name: Run Integrated Engine
+        env:
+          GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}
         run: node openshelf-engine.mjs
 
       - name: Upload Results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: openshelf-discovery-verification-v5-1
+          name: openshelf-discovery-verification-v5-1-1
           path: |
             results.json
             results.csv
             coverage-report.md
           if-no-files-found: warn
           retention-days: 30
+          
