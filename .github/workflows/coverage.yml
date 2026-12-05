@@ -1,8 +1,12 @@
-
 name: OpenShelf Integrated Discovery and Verification
 
 on:
   workflow_dispatch:
+    inputs:
+      fresh:
+        description: "Ignore cached API responses and query every source again"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,7 +28,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Validate Catalog and Engine
         run: |
@@ -33,20 +37,39 @@ jobs:
           node --check openshelf-engine.mjs
           echo "Catalog and engine validation passed."
 
+      - name: Restore API Response Cache
+        if: ${{ !inputs.fresh }}
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: openshelf-cache-${{ hashFiles('books.csv') }}-${{ github.run_id }}
+          restore-keys: |
+            openshelf-cache-${{ hashFiles('books.csv') }}-
+
       - name: Run Integrated Engine
         env:
           GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}
+          NO_CACHE: ${{ inputs.fresh && '1' || '' }}
         run: node openshelf-engine.mjs
+
+      - name: Publish Report Summary
+        if: always()
+        run: |
+          if [ -f coverage-report.md ]; then
+            cat coverage-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload Results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: openshelf-discovery-verification-v5-1-1
+          name: openshelf-discovery-verification-v5-1-2
           path: |
             results.json
             results.csv
             coverage-report.md
+            review-strong.csv
+            review-possible.csv
           if-no-files-found: warn
           retention-days: 30
           
