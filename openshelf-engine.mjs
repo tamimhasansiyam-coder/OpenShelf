@@ -1,214 +1,245 @@
 import fs from "node:fs/promises";
 
 const CONFIG = {
-  version: "5.1.0",
   input: "books.csv",
-  outputs: {
-    json: "results.json",
-    csv: "results.csv",
-    report: "coverage-report.md"
-  },
-  timeoutMs: 25000,
-  retries: 3,
-  retryBaseMs: 900,
+  jsonOutput: "results.json",
+  csvOutput: "results.csv",
+  reportOutput: "coverage-report.md",
+  version: "5.1.1",
+  timeoutMs: 45000,
+  retries: 2,
   bookConcurrency: 2,
-  sourceDelayMs: {
-    internet_archive: 450,
-    open_library: 350,
-    gutenberg: 900,
-    google_books: 2200,
-    wikisource: 450
-  },
-  userAgent: "OpenShelfDiscoveryEngine/5.1.0 (open-source research project)"
+  maxGoogle429PerRun: 3,
+  maxGutenbergConsecutiveFailures: 8,
+  maxWikisourceResults: 8,
+  userAgent: "OpenShelf/5.1.1 (multilingual free-to-read discovery; contact: openshelf project)",
+  backoffBaseMs: 1200,
+  backoffMaxMs: 12000
 };
 
 const SOURCES = ["internet_archive", "open_library", "gutenberg", "google_books", "wikisource"];
-const CSV_FIELDS = [
-  "book_id", "book_title", "book_author", "language", "candidate_source",
-  "candidate_title", "candidate_author", "match_quality", "title_match",
-  "author_match", "match_score", "edition_evidence", "access_evidence",
-  "access_status", "rights_status", "reader_approved", "candidate_url",
-  "identifier", "evidence_note", "checked_at"
-];
-
-const stats = Object.fromEntries(SOURCES.map(name => [name, {
-  requests: 0, success: 0, errors: 0, candidates: 0, skipped: 0
+const stats = Object.fromEntries(SOURCES.map(source => [source, {
+  attempts: 0, success: 0, errors: 0, retries: 0, throttled: 0,
+  timeouts: 0, candidates: 0, skipped: 0, status: "not_started"
 }]));
+let googleThrottleCount = 0;
+let gutenbergConsecutiveFailures = 0;
+let googleDisabled = false;
+let gutenbergDisabled = false;
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const clean = value => String(value ?? "").replace(/^\uFEFF/, "").trim();
+const normalize = value => clean(value)
+  .normalize("NFKC")
+  .toLocaleLowerCase()
+  .replace(/[\u064B-\u065F\u0670]/g, "")
+  .replace(/[^\p{L}\p{N}]+/gu, " ")
+  .trim()
+  .replace(/\s+/g, " ");
 
-function normalize(value = "") {
-  return String(value)
-    .normalize("NFKC")
-    .toLocaleLowerCase()
-    .replace(/[’‘ʼ`]/g, "'")
-    .replace(/[“”]/g, '"')
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim()
-    .replace(/\s+/g, " ");
+function csvParse(text) {
+  const rows = [];
+  let row = [], field = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") { row.push(field); field = ""; }
+    else if (ch === "\n") { row.push(field); rows.push(row); row = []; field = ""; }
+    else if (ch !== "\r") field += ch;
+  }
+  if (field.length || row.length) { row.push(field); rows.push(row); }
+  const headers = (rows.shift() || []).map(x => clean(x).toLowerCase());
+  return rows.filter(r => r.some(v => clean(v))).map(r =>
+    Object.fromEntries(headers.map((h, i) => [h, clean(r[i])]))
+  );
 }
 
-function tokens(value) {
-  return new Set(normalize(value).split(" ").filter(token => token.length > 1));
+function csvEscape(value) {
+  const s = String(value ?? "");
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
-
-function similarity(a, b) {
+function toCsv(rows, columns) {
+  return [columns.join(","), ...rows.map(row => columns.map(c => csvEscape(row[c])).join(","))].join("\n");
+}
+function tokens(value) { return new Set(normalize(value).split(" ").filter(Boolean)); }
+function overlap(a, b) {
   const A = tokens(a), B = tokens(b);
   if (!A.size || !B.size) return 0;
   let common = 0;
-  for (const token of A) if (B.has(token)) common++;
-  const overlap = common / Math.max(A.size, B.size);
-  const exact = normalize(a) === normalize(b);
-  return exact ? 1 : overlap;
+  for (const t of A) if (B.has(t)) common++;
+  return common / Math.max(A.size, B.size);
 }
-
-function scoreCandidate(book, candidate) {
-  const titleScore = similarity(book.title, candidate.title);
-  const authorKnown = Boolean(book.author && normalize(book.author) !== "unknown");
-  const authorScore = authorKnown ? similarity(book.author, candidate.author || "") : null;
-  const titleExact = normalize(book.title) === normalize(candidate.title);
-  const authorExact = authorKnown && normalize(book.author) === normalize(candidate.author || "");
-  const titleTokens = tokens(book.title);
-  const candidateTokens = tokens(candidate.title);
-  const extraTokens = [...candidateTokens].filter(t => !titleTokens.has(t));
-  const suspicious = /\b(chapter|volume|vol|part|contents|index|catalogue|catalog|review|summary|study guide)\b/i.test(candidate.title || "");
-  let score = Math.round(titleScore * 75);
-  if (authorKnown) score += Math.round((authorScore || 0) * 25);
-  else score += 12;
-  if (titleExact) score += 10;
-  if (authorExact) score += 10;
-  if (suspicious) score -= 25;
-  if (extraTokens.length >= 4 && !titleExact) score -= 12;
-  score = Math.max(0, Math.min(100, score));
-
+function titleScore(target, candidate) {
+  const a = normalize(target), b = normalize(candidate);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const token = overlap(a, b);
+  const contains = a.length >= 5 && (b.includes(a) || a.includes(b)) ? 0.86 : 0;
+  return Math.max(token, contains);
+}
+function authorScore(target, candidate) {
+  if (!clean(target)) return null;
+  if (!clean(candidate)) return 0;
+  const a = normalize(target), b = normalize(candidate);
+  if (a === b) return 1;
+  return overlap(a, b);
+}
+function hasBadTitle(title) {
+  return /\b(table of contents|contents|index|chapter|volume|vol\.|part [ivx0-9]+|appendix|bibliography|catalogue|catalog)\b/i.test(title)
+    || /সূচিপত্র|অধ্যায়|অধ্যায়|খণ্ড|পরিশিষ্ট|নির্ঘণ্ট/.test(title);
+}
+function classify(book, item) {
+  const ts = titleScore(book.title, item.title);
+  const as = authorScore(book.author, item.author);
+  const targetLang = clean(book.language).toLowerCase();
+  const itemLang = clean(item.language).toLowerCase();
+  const langMismatch = targetLang && itemLang && !languageMatches(targetLang, itemLang);
   let quality = "reject";
-  if (titleExact && (!authorKnown || authorExact || (authorScore || 0) >= 0.5) && !suspicious) quality = "strong";
-  else if (score >= 72 && !suspicious) quality = "possible";
-  else if (score >= 42 && !suspicious) quality = "weak";
-
-  return {
-    score, quality,
-    title_match: titleExact ? "exact" : titleScore >= 0.5 ? "partial" : "low",
-    author_match: !authorKnown ? "not_supplied" : authorExact ? "exact" : (authorScore || 0) >= 0.5 ? "partial" : "low"
-  };
+  let score = Math.round((ts * 0.72 + (as === null ? 0.12 : as * 0.28)) * 100);
+  if (hasBadTitle(item.title) || langMismatch || ts < 0.30) quality = "reject";
+  else if (ts >= 0.88 && (as === null || as >= 0.55)) quality = "strong";
+  else if (ts >= 0.62 && (as === null || as >= 0.30)) quality = "possible";
+  else if (ts >= 0.42) quality = "weak";
+  return { quality, score, title_match: ts, author_match: as, language_mismatch: Boolean(langMismatch) };
 }
+function languageMatches(target, candidate) {
+  const aliases = {
+    bn: ["bn","ben","bengali"], en: ["en","eng","english"], hi: ["hi","hin","hindi"],
+    ar: ["ar","ara","arabic"], de: ["de","ger","deu","german"], es: ["es","spa","spanish"],
+    fr: ["fr","fre","fra","french"], it: ["it","ita","italian"], ja: ["ja","jpn","japanese"],
+    la: ["la","lat","latin"], zh: ["zh","chi","zho","chinese"]
+  };
+  const group = aliases[target] || [target];
+  return group.includes(candidate) || group.includes(candidate.slice(0, 2));
+}
+function langScriptHint(lang) {
+  return ({bn:"Bengali",hi:"Hindi",ar:"Arabic",de:"German",en:"English",es:"Spanish",fr:"French",it:"Italian",ja:"Japanese",la:"Latin",zh:"Chinese"})[lang] || lang;
+}
+function encode(value) { return encodeURIComponent(clean(value)); }
 
-async function requestJson(source, url) {
-  stats[source].requests++;
-  let lastError;
-  for (let attempt = 0; attempt <= CONFIG.retries; attempt++) {
+async function requestJson(source, url, options = {}) {
+  const cfg = options;
+  for (let attempt = 0; attempt <= (cfg.retries ?? CONFIG.retries); attempt++) {
+    stats[source].attempts++;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), cfg.timeoutMs ?? CONFIG.timeoutMs);
     try {
-      await sleep(CONFIG.sourceDelayMs[source] || 500);
       const response = await fetch(url, {
-        headers: { "User-Agent": CONFIG.userAgent, "Accept": "application/json" },
-        signal: AbortSignal.timeout(CONFIG.timeoutMs)
+        signal: controller.signal,
+        headers: { "User-Agent": CONFIG.userAgent, "Accept": "application/json", ...(cfg.headers || {}) }
       });
-      if (response.status === 429 || response.status === 503 || response.status === 502) {
-        const retryAfter = Number(response.headers.get("retry-after"));
-        if (attempt < CONFIG.retries) {
-          await sleep(Number.isFinite(retryAfter) && retryAfter > 0
-            ? Math.min(retryAfter * 1000, 15000)
-            : CONFIG.retryBaseMs * (2 ** attempt) + Math.floor(Math.random() * 400));
+      clearTimeout(timeout);
+      if (response.status === 429) {
+        stats[source].throttled++;
+        if (source === "google_books") {
+          googleThrottleCount++;
+          if (googleThrottleCount >= CONFIG.maxGoogle429PerRun) googleDisabled = true;
+        }
+        if (attempt < (cfg.retries ?? CONFIG.retries) && !cfg.noRetry) {
+          stats[source].retries++;
+          const retryAfter = Number(response.headers.get("retry-after"));
+          const wait = Number.isFinite(retryAfter) && retryAfter > 0
+            ? Math.min(retryAfter * 1000, CONFIG.backoffMaxMs)
+            : Math.min(CONFIG.backoffBaseMs * (2 ** attempt), CONFIG.backoffMaxMs);
+          await sleep(wait);
           continue;
         }
-        throw new Error(`HTTP ${response.status}`);
+        throw new Error("HTTP 429 rate limited");
       }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       stats[source].success++;
       return data;
     } catch (error) {
-      lastError = error;
-      if (attempt < CONFIG.retries) {
-        await sleep(CONFIG.retryBaseMs * (2 ** attempt) + Math.floor(Math.random() * 300));
+      clearTimeout(timeout);
+      stats[source].errors++;
+      if (error?.name === "AbortError" || /aborted|timeout/i.test(error?.message || "")) stats[source].timeouts++;
+      if (attempt < (cfg.retries ?? CONFIG.retries) && !cfg.noRetry && !googleDisabled) {
+        stats[source].retries++;
+        await sleep(Math.min(CONFIG.backoffBaseMs * (2 ** attempt), CONFIG.backoffMaxMs));
+        continue;
       }
+      throw error;
     }
   }
-  stats[source].errors++;
-  throw lastError || new Error("Request failed");
+  return null;
 }
 
-function enc(value) { return encodeURIComponent(String(value || "")); }
+function item(source, title, author, language, url, identifier, evidence = "") {
+  return { source, title: clean(title), author: clean(author), language: clean(language), url: clean(url), identifier: clean(identifier), evidence };
+}
 
 async function searchInternetArchive(book) {
-  const query = `title:("${book.title}") AND mediatype:texts`;
-  const url = `https://archive.org/advancedsearch.php?q=${enc(query)}&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=year&rows=8&page=1&output=json`;
+  const q = `title:("${book.title.replace(/"/g, '\\"')}") AND mediatype:texts`;
+  const url = `https://archive.org/advancedsearch.php?q=${encode(q)}&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=language&rows=12&page=1&output=json`;
   const data = await requestJson("internet_archive", url);
-  return (data.response?.docs || []).map(item => ({
-    source: "internet_archive", title: item.title || "", author: Array.isArray(item.creator) ? item.creator.join("; ") : item.creator || "",
-    identifier: item.identifier || "", url: item.identifier ? `https://archive.org/details/${item.identifier}` : "",
-    edition_evidence: item.year ? `Catalog year: ${item.year}` : "Archive metadata record",
-    access_evidence: "Archive metadata search result only; full-text access not verified",
-    access_status: "not_independently_verified",
-    rights_status: "not_verified",
-    evidence_note: "Check item metadata, borrowing restrictions, file access, rights and applicable terms manually."
-  }));
+  return (data?.response?.docs || []).map(d => item("internet_archive", d.title, Array.isArray(d.creator) ? d.creator.join("; ") : d.creator,
+    Array.isArray(d.language) ? d.language[0] : d.language, `https://archive.org/details/${d.identifier}`, d.identifier,
+    "Archive.org metadata result; availability and lending restrictions require separate review."));
 }
 
 async function searchOpenLibrary(book) {
-  const url = `https://openlibrary.org/search.json?title=${enc(book.title)}${book.author ? `&author=${enc(book.author)}` : ""}&limit=8`;
-  const data = await requestJson("open_library", url);
-  return (data.docs || []).map(item => ({
-    source: "open_library", title: item.title || "", author: (item.author_name || []).join("; "),
-    identifier: item.key || "", url: item.key ? `https://openlibrary.org${item.key}` : "",
-    edition_evidence: item.edition_count ? `${item.edition_count} catalogued edition(s)` : "Work metadata",
-    access_evidence: item.ia || item.ebook_access ? "Possible linked ebook/Internet Archive record; access needs separate verification" : "Bibliographic metadata only",
-    access_status: "not_independently_verified",
-    rights_status: "not_verified",
-    evidence_note: "A Work or Edition record is not proof of unrestricted full-text access or redistribution permission."
-  }));
+  const params = new URLSearchParams({ title: book.title, limit: "12" });
+  if (book.author) params.set("author", book.author);
+  const data = await requestJson("open_library", `https://openlibrary.org/search.json?${params}`);
+  return (data?.docs || []).map(d => item("open_library", d.title, (d.author_name || []).join("; "),
+    (d.language || [])[0], d.key ? `https://openlibrary.org${d.key}` : "", d.key || "",
+    "Bibliographic metadata only; a Work/Edition record does not establish readable full text or rights."));
 }
 
 async function searchGutenberg(book) {
-  const url = `https://gutendex.com/books/?search=${enc(`${book.title} ${book.author || ""}`)}`;
-  const data = await requestJson("gutenberg", url);
-  return (data.results || []).slice(0, 8).map(item => ({
-    source: "gutenberg", title: item.title || "", author: (item.authors || []).map(a => a.name).join("; "),
-    identifier: String(item.id || ""), url: `https://www.gutenberg.org/ebooks/${item.id}`,
-    edition_evidence: item.languages?.join(", ") || "Project Gutenberg catalog record",
-    access_evidence: Object.keys(item.formats || {}).some(k => /text\/html|text\/plain/i.test(k))
-      ? "Catalog advertises HTML/plain-text format; direct retrieval and completeness still need checking"
-      : "No common HTML/plain-text format listed",
-    access_status: Object.keys(item.formats || {}).some(k => /text\/html|text\/plain/i.test(k)) ? "format_listed_not_verified" : "not_independently_verified",
-    rights_status: item.copyright === false ? "license_or_pd_claim_requires_territory_review" : "not_verified",
-    evidence_note: "Gutendex copyright field is a source claim, not global legal clearance. Verify Project Gutenberg terms and reader territory."
-  }));
+  if (gutenbergDisabled) { stats.gutenberg.skipped++; return []; }
+  try {
+    const query = [book.title, book.author].filter(Boolean).join(" ");
+    const data = await requestJson("gutenberg", `https://gutendex.com/books/?search=${encode(query)}`, { timeoutMs: 55000, retries: 1 });
+    gutenbergConsecutiveFailures = 0;
+    return (data?.results || []).slice(0, 12).map(d => {
+      const formats = d.formats || {};
+      const readUrl = formats["text/html; charset=utf-8"] || formats["text/html"] || formats["application/epub+zip"] || "";
+      return item("gutenberg", d.title, (d.authors || []).map(a => a.name).join("; "),
+        (d.languages || [])[0], readUrl || `https://www.gutenberg.org/ebooks/${d.id}`, String(d.id),
+        "Gutendex catalogue result; confirm the relevant territorial copyright status and linked format.");
+    });
+  } catch (error) {
+    gutenbergConsecutiveFailures++;
+    if (gutenbergConsecutiveFailures >= CONFIG.maxGutenbergConsecutiveFailures) gutenbergDisabled = true;
+    throw error;
+  }
 }
 
 async function searchGoogleBooks(book) {
-  const url = `https://www.googleapis.com/books/v1/volumes?q=${enc(`intitle:${book.title}${book.author ? ` inauthor:${book.author}` : ""}`)}&maxResults=8`;
-  const data = await requestJson("google_books", url);
-  return (data.items || []).map(item => {
-    const info = item.volumeInfo || {}, access = item.accessInfo || {};
-    return {
-      source: "google_books", title: info.title || "", author: (info.authors || []).join("; "),
-      identifier: item.id || "", url: item.id ? `https://books.google.com/books?id=${item.id}` : "",
-      edition_evidence: [info.publishedDate, info.publisher, info.language].filter(Boolean).join(" | ") || "Volume metadata",
-      access_evidence: `viewability=${access.viewability || "unknown"}; embeddable=${Boolean(access.embeddable)}`,
-      access_status: access.viewability === "ALL_PAGES" ? "full_view_claim_needs_manual_check" : access.viewability === "PARTIAL" ? "preview_only_or_limited" : "not_independently_verified",
-      rights_status: "not_verified",
-      evidence_note: "Google Books viewability/preview status does not grant redistribution rights."
-    };
+  if (googleDisabled) { stats.google_books.skipped++; return []; }
+  const q = `intitle:${book.title}${book.author ? ` inauthor:${book.author}` : ""}`;
+  const params = new URLSearchParams({ q, maxResults: "12", printType: "books" });
+  if (process.env.GOOGLE_BOOKS_API_KEY) params.set("key", process.env.GOOGLE_BOOKS_API_KEY);
+  const data = await requestJson("google_books", `https://www.googleapis.com/books/v1/volumes?${params}`, { retries: 1, timeoutMs: 30000 });
+  return (data?.items || []).map(d => {
+    const v = d.volumeInfo || {};
+    return item("google_books", v.title, (v.authors || []).join("; "), (v.language || ""),
+      v.infoLink || `https://books.google.com/books?id=${d.id}`, d.id,
+      "Google Books metadata/preview indicator only; preview is not equivalent to full-text free reading.");
   });
 }
 
 async function searchWikisource(book) {
-  const lang = book.language === "bn" ? "bn" : book.language === "en" ? "en" : book.language;
-  const endpoint = `https://${lang}.wikisource.org/w/api.php`;
+  const lang = clean(book.language).toLowerCase();
+  const domains = { bn:"bn.wikisource.org", en:"en.wikisource.org", hi:"hi.wikisource.org", ar:"ar.wikisource.org",
+    de:"de.wikisource.org", es:"es.wikisource.org", fr:"fr.wikisource.org", it:"it.wikisource.org",
+    ja:"ja.wikisource.org", zh:"zh.wikisource.org" };
+  const domain = domains[lang];
+  if (!domain) { stats.wikisource.skipped++; return []; }
   const params = new URLSearchParams({
-    action: "query", list: "search", srsearch: `intitle:"${book.title}"`,
-    srnamespace: "0", srlimit: "8", format: "json", origin: "*"
+    action:"query", format:"json", list:"search", srsearch:`intitle:"${book.title}"`,
+    srnamespace:"0", srlimit:String(CONFIG.maxWikisourceResults), origin:"*"
   });
-  const data = await requestJson("wikisource", `${endpoint}?${params.toString()}`);
-  return (data.query?.search || []).map(item => ({
-    source: "wikisource", title: item.title || "", author: "",
-    identifier: item.pageid ? String(item.pageid) : "",
-    url: `https://${lang}.wikisource.org/wiki/${encodeURIComponent((item.title || "").replace(/ /g, "_"))}`,
-    edition_evidence: `Wikisource page ID ${item.pageid || "unknown"}`,
-    access_evidence: "Wikisource search result; page content, completeness, author and license still need checking",
-    access_status: "page_exists_claim_needs_content_check",
-    rights_status: "license_not_verified",
-    evidence_note: "A matching page may be a chapter, index, disambiguation page or partial transcription."
-  }));
+  const data = await requestJson("wikisource", `https://${domain}/w/api.php?${params}`);
+  return (data?.query?.search || []).map(d => item("wikisource", d.title, "",
+    lang, `https://${domain}/wiki/${encodeURIComponent(d.title.replace(/ /g, "_"))}`, d.pageid,
+    "Wikisource page search result; exact work, completeness, proofreading and license still require review."));
 }
 
 const SEARCHERS = {
@@ -224,184 +255,129 @@ async function mapLimit(items, limit, fn) {
   let next = 0;
   async function worker() {
     while (true) {
-      const index = next++;
-      if (index >= items.length) return;
-      try { out[index] = await fn(items[index], index); }
-      catch (error) { out[index] = { error: error.message }; }
+      const i = next++;
+      if (i >= items.length) return;
+      out[i] = await fn(items[i], i);
     }
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
   return out;
 }
 
-function parseCSVLine(line) {
-  const values = [];
-  let value = "", quoted = false;
-  for (let i = 0; i < line.length; i++) {
-    const char = line[i];
-    if (char === '"' && line[i + 1] === '"' && quoted) { value += '"'; i++; }
-    else if (char === '"') quoted = !quoted;
-    else if (char === "," && !quoted) { values.push(value); value = ""; }
-    else value += char;
-  }
-  values.push(value);
-  return values;
-}
-
-function parseCSV(content) {
-  const lines = content.replace(/^\uFEFF/, "").split(/\r?\n/).filter(line => line.trim());
-  if (lines.length < 2) throw new Error("books.csv is empty or has no data rows.");
-  const headers = parseCSVLine(lines[0]).map(x => x.trim());
-  const required = ["title", "author", "language"];
-  for (const field of required) if (!headers.includes(field)) throw new Error(`books.csv missing required column: ${field}`);
-  return lines.slice(1).map((line, index) => {
-    const values = parseCSVLine(line);
-    const row = Object.fromEntries(headers.map((h, i) => [h, (values[i] || "").trim()]));
-    return {
-      id: row.book_id || row.id || String(index + 1),
-      title: row.title,
-      author: row.author,
-      language: (row.language || "en").toLowerCase(),
-      category: row.category || "",
-      edition_year: row.edition_year || ""
-    };
-  }).filter(book => book.title);
-}
-
-function csvEscape(value) {
-  const s = value === null || value === undefined ? "" : String(value);
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
 function makeCandidate(book, raw) {
-  const match = scoreCandidate(book, raw);
+  const match = classify(book, raw);
   return {
-    book_id: book.id, book_title: book.title, book_author: book.author,
-    language: book.language, candidate_source: raw.source,
-    candidate_title: raw.title, candidate_author: raw.author,
-    match_quality: match.quality, title_match: match.title_match,
-    author_match: match.author_match, match_score: match.score,
-    edition_evidence: raw.edition_evidence || "",
-    access_evidence: raw.access_evidence || "",
-    access_status: raw.access_status || "not_independently_verified",
-    rights_status: raw.rights_status || "not_verified",
-    reader_approved: false, candidate_url: raw.url || "",
-    identifier: raw.identifier || "", evidence_note: raw.evidence_note || "",
-    checked_at: new Date().toISOString()
+    book_id: book.id, book_title: book.title, book_author: book.author, book_language: book.language,
+    source: raw.source, candidate_title: raw.title, candidate_author: raw.author, candidate_language: raw.language,
+    match_quality: match.quality, match_score: match.score,
+    title_match: match.title_match.toFixed(3),
+    author_match: match.author_match === null ? "" : match.author_match.toFixed(3),
+    language_mismatch: match.language_mismatch,
+    edition_verified: false, access_verified: false, rights_verified: false, reader_approved: false,
+    candidate_url: raw.url, identifier: raw.identifier, evidence_note: raw.evidence,
+    review_status: match.quality === "strong" || match.quality === "possible" ? "human_review_required" : "not_queued"
+  };
+}
+
+function summarize(books, candidates) {
+  const usable = new Set(candidates.filter(c => ["strong","possible","weak"].includes(c.match_quality)).map(c => c.book_id));
+  const quality = { strong:0, possible:0, weak:0, reject:0 };
+  for (const c of candidates) quality[c.match_quality] = (quality[c.match_quality] || 0) + 1;
+  return {
+    books: books.length,
+    languages: [...new Set(books.map(b => b.language).filter(Boolean))].sort(),
+    candidate_records: candidates.length,
+    candidate_quality: quality,
+    books_with_usable_candidate: usable.size,
+    books_without_usable_candidate: books.length - usable.size,
+    reader_approved: 0
   };
 }
 
 async function main() {
-  const books = parseCSV(await fs.readFile(CONFIG.input, "utf8"));
-  if (!books.length) throw new Error("No valid books found in books.csv.");
-  console.log(`OpenShelf Engine ${CONFIG.version}: ${books.length} catalog records`);
+  const csv = await fs.readFile(CONFIG.input, "utf8");
+  const books = csvParse(csv).map((r, i) => ({
+    id: r.id || r.book_id || String(i + 1),
+    title: r.title || r.book_title || "",
+    author: r.author || "",
+    language: (r.language || r.lang || "").toLowerCase(),
+    category: r.category || ""
+  })).filter(b => b.title);
 
-  const perBook = await mapLimit(books, CONFIG.bookConcurrency, async book => {
-    const results = [];
+  if (!books.length) throw new Error("No book rows found. Check books.csv headers: title, author, language.");
+  const all = await mapLimit(books, CONFIG.bookConcurrency, async book => {
+    const found = [];
     for (const source of SOURCES) {
       try {
-        const rawCandidates = await SEARCHERS[source](book);
-        stats[source].candidates += rawCandidates.length;
-        for (const raw of rawCandidates) results.push(makeCandidate(book, raw));
+        const results = await SEARCHERS[source](book);
+        stats[source].candidates += results.length;
+        found.push(...results);
       } catch (error) {
-        console.warn(`[${source}] ${book.title}: ${error.message}`);
+        console.error(`[${source}] ${book.title}: ${error.message}`);
       }
+      const delay = source === "google_books" ? 1800 : source === "gutenberg" ? 900 : 250;
+      await sleep(delay);
     }
-    return results;
+    return found.map(raw => makeCandidate(book, raw));
   });
-
-  const candidates = perBook.flat();
-  const bookSummaries = books.map(book => {
-    const rows = candidates.filter(row => row.book_id === book.id);
-    const accepted = rows.filter(row => row.match_quality !== "reject");
-    const best = [...accepted].sort((a, b) => b.match_score - a.match_score)[0];
-    return {
-      book_id: book.id, title: book.title, author: book.author, language: book.language,
-      candidate_count: rows.length,
-      strong_candidates: rows.filter(x => x.match_quality === "strong").length,
-      possible_candidates: rows.filter(x => x.match_quality === "possible").length,
-      weak_candidates: rows.filter(x => x.match_quality === "weak").length,
-      rejected_candidates: rows.filter(x => x.match_quality === "reject").length,
-      status: !best ? "no_usable_match" : best.match_quality === "strong" ? "strong_metadata_match" :
-        best.match_quality === "possible" ? "possible_metadata_match" : "weak_metadata_match",
-      best_candidate_source: best?.candidate_source || "",
-      best_candidate_title: best?.candidate_title || "",
-      best_candidate_url: best?.candidate_url || "",
-      reader_approved: false
-    };
-  });
-
-  const counts = Object.fromEntries(["strong", "possible", "weak", "reject"].map(q =>
-    [q, candidates.filter(x => x.match_quality === q).length]));
-  const report = [
-    `# OpenShelf Discovery & Verification Report`,
-    ``,
-    `- Engine: ${CONFIG.version}`,
-    `- Generated: ${new Date().toISOString()}`,
-    `- Catalog books: ${books.length}`,
-    `- Languages: ${new Set(books.map(x => x.language)).size}`,
-    `- Candidate records: ${candidates.length}`,
-    `- Candidate quality: strong ${counts.strong}, possible ${counts.possible}, weak ${counts.weak}, rejected ${counts.reject}`,
-    `- Books with a usable (non-rejected) candidate: ${bookSummaries.filter(x => x.status !== "no_usable_match").length}`,
-    `- Reader-approved books: 0`,
-    ``,
-    `## Source health`,
-    `| Source | Requests | Success | Errors | Candidates |`,
-    `|---|---:|---:|---:|---:|`,
-    ...SOURCES.map(s => `| ${s} | ${stats[s].requests} | ${stats[s].success} | ${stats[s].errors} | ${stats[s].candidates} |`),
-    ``,
-    `## Access and rights gate`,
-    `- Independently verified full-text access: 0`,
-    `- Rights-approved records: 0`,
-    `- Reader-approved records: 0`,
-    `- All discovered records remain unapproved. Candidate matching is metadata discovery, not proof of a correct edition, complete text, free access, public-domain status, license or redistribution permission.`,
-    `- Google Books preview/viewability and Open Library metadata do not grant reuse rights.`,
-    `- Internet Archive files may be restricted, borrow-only or subject to item-specific terms.`,
-    `- Project Gutenberg and Wikisource require applicable territory, license/terms and completeness checks.`,
-    ``,
-    `## Interpretation`,
-    `A strong metadata match is only a discovery lead. Inspect the edition, author, language, complete text, access conditions, license, attribution requirements and territorial rules before enabling the OpenShelf Reader.`,
-    `No match does not prove a book is unavailable. Search APIs have coverage, indexing, language and rate-limit limitations.`,
-    ``,
-    `## Next verification work`,
-    `1. Review strong and possible candidates first.`,
-    `2. Open source records and verify exact edition and complete text.`,
-    `3. Record license/rights evidence and applicable territory.`,
-    `4. Keep uncertain, preview-only and restricted records as Link only.`,
-    ``
-  ].join("\n");
-
-  const payload = {
+  const candidates = all.flat();
+  for (const source of SOURCES) {
+    stats[source].status = stats[source].success > 0 ? (stats[source].errors ? "partial" : "healthy")
+      : stats[source].skipped > 0 ? "skipped_or_unavailable" : "unavailable";
+  }
+  const summary = summarize(books, candidates);
+  const output = {
     engine: `OpenShelf Engine ${CONFIG.version}`,
     generated_at: new Date().toISOString(),
-    catalog: { books: books.length, languages: [...new Set(books.map(x => x.language))].sort() },
-    summary: {
-      candidate_records: candidates.length,
-      candidate_quality: counts,
-      books_with_usable_candidate: bookSummaries.filter(x => x.status !== "no_usable_match").length,
-      reader_approved: 0
-    },
+    catalog: { books: books.length, languages: summary.languages },
+    summary,
     source_health: stats,
     policy: {
-      default_deny: true,
-      reader_approved: false,
-      rights_verified: false,
-      access_verified: false,
-      note: "No candidate is automatically approved. Metadata and source access indicators are not legal clearance."
+      default_deny: true, reader_approved: false, rights_verified: false, access_verified: false,
+      note: "Discovery candidates are not verified editions, complete texts, legal clearance, or Reader approvals. Human review is mandatory."
     },
-    books: bookSummaries,
+    books: books.map(book => {
+      const rows = candidates.filter(c => c.book_id === book.id);
+      return { ...book, candidate_count: rows.length, usable_candidate_count: rows.filter(c => ["strong","possible","weak"].includes(c.match_quality)).length };
+    }),
     candidates
   };
-
-  await fs.writeFile(CONFIG.outputs.json, JSON.stringify(payload, null, 2));
-  const csv = [CSV_FIELDS.join(","), ...candidates.map(row => CSV_FIELDS.map(key => csvEscape(row[key])).join(","))].join("\n");
-  await fs.writeFile(CONFIG.outputs.csv, csv);
-  await fs.writeFile(CONFIG.outputs.report, report);
-  console.log(`Completed: ${candidates.length} candidates. Reader-approved: 0.`);
-  console.log("Generated results.json, results.csv and coverage-report.md");
+  const columns = ["book_id","book_title","book_author","book_language","source","candidate_title","candidate_author","candidate_language",
+    "match_quality","match_score","title_match","author_match","language_mismatch","edition_verified","access_verified",
+    "rights_verified","reader_approved","candidate_url","identifier","evidence_note","review_status"];
+  await fs.writeFile(CONFIG.jsonOutput, JSON.stringify(output, null, 2), "utf8");
+  await fs.writeFile(CONFIG.csvOutput, toCsv(candidates, columns), "utf8");
+  const report = [
+    `# OpenShelf Integrated Coverage Report`,
+    ``,
+    `- Engine: ${CONFIG.version}`,
+    `- Generated: ${output.generated_at}`,
+    `- Catalog: ${summary.books} books / ${summary.languages.length} languages`,
+    `- Candidate records: ${summary.candidate_records}`,
+    `- Books with usable candidates: ${summary.books_with_usable_candidate}`,
+    `- Books without usable candidates: ${summary.books_without_usable_candidate}`,
+    `- Reader-approved: 0 (default-deny policy)`,
+    ``,
+    `## Candidate quality`,
+    `| Quality | Records |`,
+    `|---|---:|`,
+    ...Object.entries(summary.candidate_quality).map(([k,v]) => `| ${k} | ${v} |`),
+    ``,
+    `## Source health`,
+    `| Source | Attempts | Success | Errors | Retries | 429 | Timeouts | Candidates | Skipped | Status |`,
+    `|---|---:|---:|---:|---:|---:|---:|---:|---:|---|`,
+    ...SOURCES.map(s => { const x = stats[s]; return `| ${s} | ${x.attempts} | ${x.success} | ${x.errors} | ${x.retries} | ${x.throttled} | ${x.timeouts} | ${x.candidates} | ${x.skipped} | ${x.status} |`; }),
+    ``,
+    `## Important interpretation`,
+    `- Strong/possible/weak are metadata matching grades only.`,
+    `- A candidate does not prove the exact edition, complete readable text, territorial public-domain status, license, or source-term compliance.`,
+    `- Internet Archive lending/restricted items must not be treated as freely readable.`,
+    `- Google Books previews are not full-text access.`,
+    `- Open Library Work/Edition metadata is not proof of full text.`,
+    `- Every candidate remains Reader-unapproved until independent human rights and access review.`,
+    ``
+  ].join("\n");
+  await fs.writeFile(CONFIG.reportOutput, report, "utf8");
+  console.log(JSON.stringify({ summary, source_health: stats }, null, 2));
 }
-
-main().catch(error => {
-  console.error("OpenShelf Engine failed:", error);
-  process.exitCode = 1;
-});
+main().catch(error => { console.error(error); process.exitCode = 1; });

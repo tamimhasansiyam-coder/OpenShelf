@@ -1,40 +1,55 @@
-# OpenShelf Discovery & Verification Engine v5.1.0
+# OpenShelf Discovery & Verification Engine v5.1.1
 
-This package upgrades the discovery script and GitHub Actions workflow. It expects your existing `books.csv` in the repository root.
+## Package contents
+- `openshelf-engine.mjs` — integrated multilingual discovery engine
+- `.github/workflows/coverage.yml` — GitHub Actions workflow
+- `README.md` — setup and interpretation notes
 
-## Important: keep your current catalog
-Do **not** replace your existing `books.csv` with a smaller sample. Keep the existing 56-book multilingual regression catalog intact.
+## Important: preserve your catalog
+This package intentionally does **not** include `books.csv`. Keep your existing 56-book multilingual regression catalog (30 Bengali + 26 international books across 11 languages). Do not replace it.
 
-## Files
-- `openshelf-engine.mjs` — integrated search and candidate-quality engine
-- `.github/workflows/coverage.yml` — manual GitHub Actions workflow
+## Install on GitHub
+1. In your OpenShelf repository, replace the root file `openshelf-engine.mjs` with this package's file.
+2. Replace `.github/workflows/coverage.yml` with the workflow file in this package. Create the folders if they do not exist.
+3. Commit the changes.
+4. Open: https://github.com/tamimhasansiyam-coder/OpenShelf/actions/workflows/coverage.yml
+5. Tap **Run workflow** → **Run workflow**.
+6. When complete, open the run and download artifact `openshelf-discovery-verification-v5-1-1`.
 
-## Installation on GitHub Mobile
-1. Open your `tamimhasansiyam-coder/OpenShelf` repository.
-2. Open `openshelf-engine.mjs` in the repository root. If it exists, choose Edit and replace its full contents with the package file. If it does not exist, create it in the root.
-3. Open `.github/workflows/coverage.yml` and replace its full contents with the package workflow.
-4. Commit both changes to `main`.
-5. Open the Actions tab and run **OpenShelf Integrated Discovery and Verification**.
-6. Download the artifact `openshelf-discovery-verification-v5-1`.
+## Optional Google Books API key
+Google Books may return HTTP 429 due to unauthenticated quota/rate limits. The workflow supports an optional GitHub Actions secret:
+- Name: `GOOGLE_BOOKS_API_KEY`
+- Value: your own Google Books API key
 
-Direct Actions page:
-https://github.com/tamimhasansiyam-coder/OpenShelf/actions
+The engine still runs without it. After repeated 429 responses it stops querying Google Books for that run, rather than continuing to hammer the endpoint.
+
+## v5.1.1 changes
+- Tracks actual HTTP attempts, successes, errors, retries, throttles, timeouts and skipped calls separately.
+- Uses bounded exponential backoff and honors `Retry-After` for HTTP 429.
+- Stops Google Books requests after repeated throttling.
+- Uses lower retry pressure for Gutendex and a circuit breaker after repeated failures.
+- Adds language-aware candidate rejection and improved Unicode normalization.
+- Rejects likely contents/index/chapter/volume pages.
+- Keeps the same five discovery sources and integrated multilingual catalog workflow.
+- Keeps default-deny: no candidate is automatically approved.
 
 ## Output files
-- `results.json`: full machine-readable result, book summaries, candidates and source health
-- `results.csv`: one row per discovered candidate
-- `coverage-report.md`: readable summary and verification policy
+- `results.json`
+- `results.csv`
+- `coverage-report.md`
 
-## What v5.1 improves
-- Unicode-aware title/author matching across scripts
-- Separate title and author match signals
-- Rejects obvious chapter/volume/index/summary-style false positives
-- Controlled concurrency and conservative source request rates
-- Bounded retries and Retry-After handling for temporary rate limits
-- Distinguishes metadata, advertised formats, previews and unverified access evidence
-- Keeps the default-deny policy: no automatic Reader approval
+## Interpretation and legal safeguards
+The engine is a discovery and metadata-matching tool, not a legal clearance or full-text verification system.
+- `strong`, `possible`, and `weak` describe metadata matching only.
+- An Open Library Work or Edition record does not prove that a complete book can be read.
+- An Internet Archive item may be lending-only or otherwise restricted.
+- A Google Books preview is not equivalent to full-text access.
+- A Wikisource search result does not prove that the text is complete or proofread.
+- Public-domain status can vary by country and author death date.
+- All records remain `reader_approved: false`; rights/access review must happen separately.
 
-## Critical limitation
-This is a discovery and evidence-collection engine, not an automated legal decision-maker. It does not independently prove that a complete text is accessible or that redistribution is permitted. It deliberately sets `reader_approved` to `false` for every candidate. A human review must confirm exact edition, complete text, access restrictions, license, attribution, applicable territory and source terms before enabling the OpenShelf Reader.
+## CSV requirements
+Expected headers include at least:
+`title,author,language`
 
-The engine queries public APIs and may encounter API outages, indexing gaps, rate limits, or language-specific search limitations. A missing result does not prove a book is unavailable.
+Optional columns such as `id`, `book_id`, and `category` are accepted. The engine reads the existing `books.csv`; it does not modify it.
