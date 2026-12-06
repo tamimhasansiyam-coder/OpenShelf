@@ -1,3 +1,4 @@
+
 name: OpenShelf Integrated Discovery and Verification
 
 on:
@@ -30,12 +31,17 @@ jobs:
         with:
           node-version: 22
 
-      - name: Validate Catalog and Engine
+      - name: Validate Catalog, Engine and Tests
         run: |
           test -s books.csv
           test -s openshelf-engine.mjs
+          test -s openshelf-engine.test.mjs
           node --check openshelf-engine.mjs
-          echo "Catalog and engine validation passed."
+          node --check openshelf-engine.test.mjs
+          echo "Catalog, engine and test files are present."
+
+      - name: Run Offline Regression Tests
+        run: node --test openshelf-engine.test.mjs
 
       - name: Restore API Response Cache
         if: ${{ !inputs.fresh }}
