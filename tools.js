@@ -81,14 +81,30 @@
 
   function addFiles(incoming) {
     if (state.busy || !incoming.length) return;
+
+    const singleFileTool = !TOOLS[state.tool].multiple;
     const allowed = incoming.filter(isAllowedFile);
     const rejected = incoming.length - allowed.length;
-    const capacity = Math.max(0, MAX_FILES - state.files.length);
+    const capacity = singleFileTool
+      ? Math.max(0, 1 - state.files.length)
+      : Math.max(0, MAX_FILES - state.files.length);
     const additions = allowed.slice(0, capacity);
+
     state.files.push(...additions);
-    if (rejected) showStatus(`${rejected} file(s) skipped. Choose ${state.tool === "images" ? "JPG or PNG images" : "PDF files"}.`, "error");
-    else if (allowed.length > capacity) showStatus(`You can select up to ${MAX_FILES} files at once. Extra files were skipped.`, "error");
-    else hideStatus();
+
+    if (rejected) {
+      showStatus(`${rejected} file(s) skipped. Choose ${state.tool === "images" ? "JPG or PNG images" : "PDF files"}.`, "error");
+    } else if (allowed.length > capacity) {
+      showStatus(
+        singleFileTool
+          ? "This tool accepts one file only. Extra files were skipped."
+          : `You can select up to ${MAX_FILES} files. Extra files were skipped.`,
+        "error"
+      );
+    } else {
+      hideStatus();
+    }
+
     renderFiles();
     updateRunButton();
   }
