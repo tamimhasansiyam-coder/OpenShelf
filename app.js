@@ -388,7 +388,7 @@ function renderBooks(books) {
 
 function normalizeSearchText(value) {
   return String(value ?? "").normalize("NFC").toLocaleLowerCase()
-    .replace(/[\\p{P}\\p{S}]+/gu, " ").replace(/\\s+/g, " ").trim();
+    .replace(/[\p{P}\p{S}]+/gu, " ").replace(/\s+/g, " ").trim();
 }
 
 function transliterateBengali(value) {
@@ -401,7 +401,7 @@ function transliterateBengali(value) {
     "ড়":"ṛ","ঢ়":"ṛh","ং":"ng","ঃ":"h","ঁ":"n","ৎ":"t","্":""
   };
   return Array.from(String(value ?? "").normalize("NFC"))
-    .map((char) => map[char] ?? char).join("").replace(/\\s+/g, " ").trim().toLocaleLowerCase();
+    .map((char) => map[char] ?? char).join("").replace(/\s+/g, " ").trim().toLocaleLowerCase();
 }
 
 function scoreBook(book, query) {
@@ -413,7 +413,7 @@ function scoreBook(book, query) {
   let score = 0;
 
   if (title && title === q) score += 100;
-  else if (title && title.replace(/\\s+/g, "") === q.replace(/\\s+/g, "")) score += 90;
+  else if (title && title.replace(/\s+/g, "") === q.replace(/\s+/g, "")) score += 90;
   else if (title.startsWith(q)) score += 75;
   else if (tokens.length && tokens.every((token) => title.includes(token))) score += 60;
 
@@ -421,7 +421,7 @@ function scoreBook(book, query) {
   const romanTitle = transliterateBengali(title);
   const toConsonantSkeleton = (value) => value
     .normalize("NFD")
-    .replace(/\\p{M}/gu, "")
+    .replace(/\p{M}/gu, "")
     .toLocaleLowerCase()
     .replace(/[aeiou]/g, "")
     .replace(/[^a-z0-9]/g, "");
@@ -431,7 +431,7 @@ function scoreBook(book, query) {
   if (
     romanQuery && romanTitle &&
     (romanTitle === romanQuery ||
-      romanTitle.replace(/\\s+/g, "") === romanQuery.replace(/\\s+/g, "") ||
+      romanTitle.replace(/\s+/g, "") === romanQuery.replace(/\s+/g, "") ||
       romanTitle.includes(romanQuery) ||
       (querySkeleton.length >= 4 && querySkeleton === titleSkeleton)
     )
