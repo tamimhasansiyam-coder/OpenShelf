@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="Free, private PDF tools that process files on your device.">
+  <title>Document Tools — OpenShelf</title>
+  <link rel="stylesheet" href="./tools.css">
+  <script src="./tools.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="./" aria-label="OpenShelf home">
+      <span class="brand-mark" aria-hidden="true">O</span>
+      <span class="brand-copy"><strong>OpenShelf</strong><small>DOCUMENT TOOLS</small></span>
+    </a>
+    <a class="back-link" href="./">← <span>Back to library</span></a>
+  </header>
+
+  <main class="page-shell">
+    <section class="intro" aria-labelledby="page-title">
+      <p class="eyebrow">PRIVATE BY DESIGN · FREE TO USE</p>
+      <h1 id="page-title">Your files.<br><em>Your device.</em></h1>
+      <p class="intro-copy">A focused workspace for everyday PDF tasks. Your files are processed in this browser and are never uploaded to OpenShelf.</p>
+      <div class="trust-row" aria-label="Privacy features">
+        <span><i class="trust-dot" aria-hidden="true"></i> On-device processing</span>
+        <span><i class="trust-dot" aria-hidden="true"></i> No account required</span>
+        <span><i class="trust-dot" aria-hidden="true"></i> Free tools</span>
+      </div>
+    </section>
+
+    <section class="workspace" aria-labelledby="workspace-title">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">PDF WORKSPACE</p>
+          <h2 id="workspace-title">What would you like to do?</h2>
+        </div>
+        <span class="phase-label">PHASE 01</span>
+      </div>
+
+      <div class="tool-grid" role="group" aria-label="Choose a PDF tool">
+        <button class="tool-card is-active" type="button" data-tool="merge" aria-pressed="true">
+          <span class="tool-icon" aria-hidden="true">＋</span><span class="tool-name">Merge PDFs</span><span class="tool-description">Combine files into one PDF</span>
+        </button>
+        <button class="tool-card" type="button" data-tool="extract" aria-pressed="false">
+          <span class="tool-icon" aria-hidden="true">↗</span><span class="tool-name">Extract pages</span><span class="tool-description">Save selected pages as a new PDF</span>
+        </button>
+        <button class="tool-card" type="button" data-tool="reorder" aria-pressed="false">
+          <span class="tool-icon" aria-hidden="true">⇅</span><span class="tool-name">Reorder pages</span><span class="tool-description">Set a new page sequence</span>
+        </button>
+        <button class="tool-card" type="button" data-tool="rotate" aria-pressed="false">
+          <span class="tool-icon" aria-hidden="true">⟳</span><span class="tool-name">Rotate pages</span><span class="tool-description">Rotate every page in a PDF</span>
+        </button>
+        <button class="tool-card" type="button" data-tool="remove" aria-pressed="false">
+          <span class="tool-icon" aria-hidden="true">−</span><span class="tool-name">Remove pages</span><span class="tool-description">Delete pages you do not need</span>
+        </button>
+        <button class="tool-card" type="button" data-tool="images" aria-pressed="false">
+          <span class="tool-icon" aria-hidden="true">▧</span><span class="tool-name">Images to PDF</span><span class="tool-description">Turn JPG and PNG images into a PDF</span>
+        </button>
+      </div>
+
+      <section class="editor-panel" aria-labelledby="active-tool-title">
+        <div class="editor-heading">
+          <div>
+            <p class="eyebrow">SELECTED TOOL</p>
+            <h3 id="active-tool-title">Merge PDFs</h3>
+            <p id="active-tool-help" class="editor-help">Choose two or more PDF files. They will be combined in the order shown below.</p>
+          </div>
+          <span class="local-badge"><span aria-hidden="true">●</span> Local</span>
+        </div>
+
+        <div id="dropZone" class="drop-zone">
+          <span class="upload-symbol" aria-hidden="true">↑</span>
+          <strong>Drop your files here</strong>
+          <span class="drop-subtitle">or choose from your device</span>
+          <button id="browseButton" class="button button-secondary" type="button">Choose files</button>
+          <p id="acceptedTypes" class="file-hint">PDF files · Multiple files supported</p>
+          <input id="fileInput" class="visually-hidden" type="file" accept="application/pdf,.pdf" multiple aria-label="Select PDF files">
+        </div>
+
+        <div id="fileArea" class="file-area" hidden>
+          <div class="file-area-heading"><strong id="fileCount">0 files selected</strong><button id="clearFiles" class="text-button" type="button">Clear all</button></div>
+          <ol id="fileList" class="file-list" aria-label="Selected files"></ol>
+        </div>
+
+        <div id="toolOptions" class="tool-options" hidden>
+          <label id="rangeLabel" class="field-label" for="pageRange">Pages to extract <span>Example: 1, 3-5</span></label>
+          <input id="pageRange" class="text-input" type="text" inputmode="text" autocomplete="off" placeholder="1, 3-5">
+          <p id="rangeHelp" class="field-help">Page numbers start at 1. Ranges are inclusive.</p>
+          <label id="angleLabel" class="field-label" for="rotateAngle" hidden>Rotation angle</label>
+          <select id="rotateAngle" class="text-input" hidden>
+            <option value="90">90° clockwise</option>
+            <option value="180">180°</option>
+            <option value="270">270° clockwise</option>
+          </select>
+          <label id="orderLabel" class="field-label" for="pageOrder" hidden>New page order <span>List every page once</span></label>
+          <input id="pageOrder" class="text-input" type="text" inputmode="numeric" autocomplete="off" placeholder="3, 1, 2" hidden>
+          <p id="orderHelp" class="field-help" hidden>For a 3-page file, enter 3, 1, 2 to move the last page first.</p>
+        </div>
+
+        <div class="action-row">
+          <button id="runButton" class="button button-primary" type="button" disabled>Choose files to continue <span aria-hidden="true">→</span></button>
+          <span id="privacyNote" class="privacy-note">Files stay on this device.</span>
+        </div>
+
+        <div id="statusBox" class="status-box" role="status" aria-live="polite" hidden></div>
+        <a id="downloadLink" class="download-link" hidden>Download your file <span aria-hidden="true">↓</span></a>
+      </section>
+    </section>
+
+    <section class="limits" aria-labelledby="limits-title">
+      <div class="limits-icon" aria-hidden="true">i</div>
+      <div>
+        <h2 id="limits-title">A note about PDF compatibility</h2>
+        <p>Encrypted, damaged, or unusually complex PDFs may not open. This first release focuses on page-level tasks and image-to-PDF. It does not yet convert PDF pages to editable Word files, extract selectable text, or reliably compress existing PDFs.</p>
+      </div>
+    </section>
+
+    <section class="coming-soon" aria-labelledby="coming-title">
+      <p class="eyebrow">THE WORKSPACE WILL GROW</p>
+      <h2 id="coming-title">More document tools, thoughtfully added.</h2>
+      <div class="coming-tags"><span>Word</span><span>Excel</span><span>PowerPoint</span><span>Image tools</span></div>
+      <p>These tools are planned for later phases. We will only add conversions that can be handled reliably in your browser.</p>
+    </section>
+  </main>
+
+  <footer class="site-footer"><span>OpenShelf · Free & open source</span><span>PDF engine: pdf-lib 1.17.1 · MIT license</span><span>Files are processed locally in your browser.</span></footer>
+</body>
+</html>
