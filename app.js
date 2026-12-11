@@ -804,7 +804,7 @@ function updateShelfMessage(message, isError = false) {
 function createShelfCard(book) {
   const cover = book.cover
     ? '<div class="shelf-cover"><img loading="lazy" src="' +
-      escapeHTML(book.cover) + '" alt="" onerror="this.parentElement.textContent=\'O\';"></div>'
+      escapeHTML(book.cover) + '" alt=""></div>'
     : '<div class="shelf-cover" aria-hidden="true">O</div>';
 
   const sourceLink = /^https:\/\//i.test(book.link || "")
@@ -854,6 +854,13 @@ async function loadShelf() {
       shelf.innerHTML = books.length
         ? books.map(createShelfCard).join("")
         : '<p class="shelf-empty">Your shelf is empty. Save a book from the search results to keep it here.</p>';
+
+      shelf.querySelectorAll(".shelf-cover img").forEach((image) => {
+        image.addEventListener("error", () => {
+          image.parentElement.textContent = "O";
+          image.parentElement.setAttribute("aria-hidden", "true");
+        }, { once: true });
+      });
 
       shelf.querySelectorAll("[data-remove-key]").forEach((button) => {
         button.addEventListener("click", () => {
