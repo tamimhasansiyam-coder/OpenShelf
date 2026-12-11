@@ -693,6 +693,18 @@ if (closeButton && dialog) {
 function openDatabase() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("openshelf", 1);
+    let settled = false;
+
+    const timeoutId = setTimeout(() => {
+      finish(reject, new Error("Opening My Shelf timed out."));
+    }, 10000);
+
+    function finish(callback, value) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      callback(value);
+    }
 
     request.onupgradeneeded = () => {
       const db = request.result;
@@ -704,9 +716,44 @@ function openDatabase() {
       }
     };
 
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onblocked = () => {
+      finish(reject, new Error("My Shelf is blocked by another open tab."));
+    };
+
+    request.onsuccess = () => {
+      const db = request.result;
+
+      if (settled) {
+        db.close();
+        return;
+      }
+
+      db.onversionchange = () => db.close();
+      finish(resolve, db);
+    };
+
+    request.onerror = () => {
+      finish(
+        reject,
+        request.error || new Error("Could not open My Shelf.")
+      );
+    };
   });
+}
+
+function watchShelfTransaction(transaction, db, onComplete, onError) {
+  let settled = false;
+
+  function finish(callback) {
+    if (settled) return;
+    settled = true;
+    db.close();
+    callback();
+  }
+
+  transaction.oncomplete = () => finish(onComplete);
+  transaction.onerror = () => finish(onError);
+  transaction.onabort = () => finish(onError);
 }
 
 // ==========================================
@@ -732,21 +779,17 @@ async function saveBook(book) {
       source: book.source
     });
 
-    transaction.oncomplete = () => {
-      db.close();
-      loadShelf();
-      updateStatus("Book saved to My Shelf.");
-    };
-
-    transaction.onerror = () => {
-      db.close();
-      updateShelfMessage("Could not save this book. Check device storage and try again.", true);
-    };
-
-    transaction.onabort = () => {
-      db.close();
-      updateShelfMessage("Saving was interrupted. Please try again.", true);
-    };
+    watchShelfTransaction(
+      transaction,
+      db,
+      () => {
+        loadShelf();
+        updateStatus("Book saved to My Shelf.");
+      },
+      () => {
+        updateShelfMessage("Could not save this book. Check device storage and try again.", true);
+      }
+    );
   } catch (error) {
     console.error("Save failed:", error);
     updateShelfMessage("My Shelf could not be opened. Check browser storage settings.", true);
@@ -768,21 +811,17 @@ async function removeSavedBook(key, title) {
 
     transaction.objectStore("saved").delete(key);
 
-    transaction.oncomplete = () => {
-      db.close();
-      loadShelf();
-      updateStatus("Book removed from My Shelf.");
-    };
-
-    transaction.onerror = () => {
-      db.close();
-      updateShelfMessage("Could not remove this book. Please try again.", true);
-    };
-
-    transaction.onabort = () => {
-      db.close();
-      updateShelfMessage("Removing the book was interrupted.", true);
-    };
+    watchShelfTransaction(
+      transaction,
+      db,
+      () => {
+        loadShelf();
+        updateStatus("Book removed from My Shelf.");
+      },
+      () => {
+        updateShelfMessage("Could not remove this book. Please try again.", true);
+      }
+    );
   } catch (error) {
     console.error("Remove saved book failed:", error);
     updateShelfMessage("My Shelf could not be updated. Please try again.", true);
@@ -842,6 +881,15 @@ async function loadShelf() {
     const transaction = db.transaction("saved", "readonly");
     const request = transaction.objectStore("saved").getAll();
 
+    let transactionSettled = false;
+
+    function finishTransaction() {
+      if (transactionSettled) return false;
+      transactionSettled = true;
+      db.close();
+      return true;
+    }
+
     request.onsuccess = () => {
       const books = (request.result || []).sort((a, b) =>
         String(a.title || "").localeCompare(String(b.title || ""), undefined, { sensitivity: "base" })
@@ -868,19 +916,26 @@ async function loadShelf() {
         });
       });
 
-      db.close();
+      finishTransaction();
     };
 
     request.onerror = () => {
-      db.close();
+      if (!finishTransaction()) return;
       console.error("Could not load saved books:", request.error);
       updateShelfMessage("Saved books could not be loaded. Check browser storage permissions and reload.", true);
       if (count) count.textContent = "— books";
     };
 
-    transaction.onabort = () => {
-      db.close();
+    transaction.onerror = () => {
+      if (!finishTransaction()) return;
       updateShelfMessage("My Shelf could not be read. Please reload the page.", true);
+      if (count) count.textContent = "— books";
+    };
+
+    transaction.onabort = () => {
+      if (!finishTransaction()) return;
+      updateShelfMessage("My Shelf could not be read. Please reload the page.", true);
+      if (count) count.textContent = "— books";
     };
   } catch (error) {
     console.error("Shelf could not be loaded:", error);
