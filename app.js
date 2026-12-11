@@ -419,16 +419,26 @@ function scoreBook(book, query) {
 
   const romanQuery = transliterateBengali(q);
   const romanTitle = transliterateBengali(title);
-  if (romanQuery && romanTitle &&
-      (romanTitle === romanQuery ||
-       romanTitle.replace(/\\s+/g, "") === romanQuery.replace(/\\s+/g, "") ||
-       romanTitle.includes(romanQuery))) {
-    score = Math.max(score, 55);
-  }
+  const toConsonantSkeleton = (value) => value
+    .normalize("NFD")
+    .replace(/\\p{M}/gu, "")
+    .toLocaleLowerCase()
+    .replace(/[aeiou]/g, "")
+    .replace(/[^a-z0-9]/g, "");
+  const querySkeleton = toConsonantSkeleton(romanQuery);
+  const titleSkeleton = toConsonantSkeleton(romanTitle);
+
+  if (
+    romanQuery && romanTitle &&
+    (romanTitle === romanQuery ||
+      romanTitle.replace(/\\s+/g, "") === romanQuery.replace(/\\s+/g, "") ||
+      romanTitle.includes(romanQuery) ||
+      (querySkeleton.length >= 4 && querySkeleton === titleSkeleton)
+    )
+  ) score = Math.max(score, 55);
 
   if (author && author === q) score += 45;
   else if (tokens.length && author && tokens.every((token) => author.includes(token))) score += 30;
-
   if (description && tokens.some((token) => token.length > 2 && description.includes(token))) score += 5;
 
   const downrankTerms = [
