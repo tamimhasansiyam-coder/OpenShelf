@@ -385,21 +385,118 @@ function renderBooks(books) {
 // SEARCH ALL SOURCES
 // ==========================================
 
-async function runSearch(query) {
-  if (!results || !statusEl) return;
 
-  const thisSearch = ++searchSequence;
-  const title = $("#resultsTitle");
+function normalizeSearchText(value) {
+  return String(value ?? "").normalize("NFC").toLocaleLowerCase()
+    .replace(/[\\p{P}\\p{S}]+/gu, " ").replace(/\\s+/g, " ").trim();
+}
 
-  if (title) {
-    title.textContent = "Search results";
+function transliterateBengali(value) {
+  const map = {
+    "অ":"ô","আ":"a","ই":"i","ঈ":"i","উ":"u","ঊ":"u","ঋ":"ri","এ":"e","ঐ":"oi","ও":"o","ঔ":"ou",
+    "া":"a","ি":"i","ী":"i","ু":"u","ূ":"u","ৃ":"ri","ে":"e","ৈ":"oi","ো":"o","ৌ":"ou",
+    "ক":"k","খ":"kh","গ":"g","ঘ":"gh","ঙ":"ng","চ":"ch","ছ":"chh","জ":"j","ঝ":"jh","ঞ":"n",
+    "ট":"ṭ","ঠ":"ṭh","ড":"ḍ","ঢ":"ḍh","ণ":"ṇ","ত":"t","থ":"th","দ":"d","ধ":"dh","ন":"n",
+    "প":"p","ফ":"ph","ব":"b","ভ":"bh","ম":"m","য":"j","য়":"y","র":"r","ল":"l","শ":"sh","ষ":"ṣ","স":"s","হ":"h",
+    "ড়":"ṛ","ঢ়":"ṛh","ং":"ng","ঃ":"h","ঁ":"n","ৎ":"t","্":""
+  };
+  return Array.from(String(value ?? "").normalize("NFC"))
+    .map((char) => map[char] ?? char).join("").replace(/\\s+/g, " ").trim().toLocaleLowerCase();
+}
+
+function scoreBook(book, query) {
+  const q = normalizeSearchText(query);
+  const title = normalizeSearchText(book.title);
+  const author = normalizeSearchText(book.author);
+  const description = normalizeSearchText(book.description);
+  const tokens = q.split(" ").filter(Boolean);
+  let score = 0;
+
+  if (title && title === q) score += 100;
+  else if (title && title.replace(/\\s+/g, "") === q.replace(/\\s+/g, "")) score += 90;
+  else if (title.startsWith(q)) score += 75;
+  else if (tokens.length && tokens.every((token) => title.includes(token))) score += 60;
+
+  const romanQuery = transliterateBengali(q);
+  const romanTitle = transliterateBengali(title);
+  if (romanQuery && romanTitle &&
+      (romanTitle === romanQuery ||
+       romanTitle.replace(/\\s+/g, "") === romanQuery.replace(/\\s+/g, "") ||
+       romanTitle.includes(romanQuery))) {
+    score = Math.max(score, 55);
   }
 
+  if (author && author === q) score += 45;
+  else if (tokens.length && author && tokens.every((token) => author.includes(token))) score += 30;
+
+  if (description && tokens.some((token) => token.length > 2 && description.includes(token))) score += 5;
+
+  const downrankTerms = [
+    "তত্ত্ব","সমালোচনা","শব্দকোষ","গাইড","সহায়িকা","সহায়িকা",
+    "notes","summary","study guide","commentary"
+  ];
+  const queryHasTerm = downrankTerms.some((term) => q.includes(normalizeSearchText(term)));
+  const titleHasTerm = downrankTerms.some((term) => title.includes(normalizeSearchText(term)));
+  if (titleHasTerm && !queryHasTerm) score -= 25;
+
+  if (book.archiveId || book.pdfUrl || book.webReader || book.download) score += 15;
+  return score;
+}
+
+function mergeBookRecords(preferred, incoming) {
+  const merged = { ...incoming, ...preferred };
+  for (const field of [
+    "archiveId","pdfUrl","webReader","download","cover","link",
+    "description","author","year","googleId"
+  ]) {
+    if (!merged[field] && incoming[field]) merged[field] = incoming[field];
+  }
+  const isbn = [
+    ...(Array.isArray(preferred.isbn) ? preferred.isbn : [preferred.isbn]),
+    ...(Array.isArray(incoming.isbn) ? incoming.isbn : [incoming.isbn])
+  ].filter(Boolean);
+  merged.isbn = [...new Set(isbn)];
+  merged.languages = [...new Set([...(preferred.languages || []), ...(incoming.languages || [])])];
+  return merged;
+}
+
+function rankAndMergeBooks(books, query) {
+  const ranked = books.map((book) => ({ book, score: scoreBook(book, query) }))
+    .sort((a, b) => b.score - a.score ||
+      String(a.book.title || "").localeCompare(String(b.book.title || ""), "bn"));
+  const groups = [];
+
+  for (const entry of ranked) {
+    const keys = getBookDuplicateKeys(entry.book);
+    const matches = groups.filter((group) => keys.some((key) => group.keys.has(key)));
+    if (!matches.length) {
+      groups.push({ book: entry.book, score: entry.score, keys: new Set(keys) });
+      continue;
+    }
+    const target = matches[0];
+    target.book = mergeBookRecords(target.book, entry.book);
+    target.score = Math.max(target.score, entry.score);
+    keys.forEach((key) => target.keys.add(key));
+    for (let i = 1; i < matches.length; i++) {
+      const extra = matches[i];
+      target.book = mergeBookRecords(target.book, extra.book);
+      target.score = Math.max(target.score, extra.score);
+      extra.keys.forEach((key) => target.keys.add(key));
+      groups.splice(groups.indexOf(extra), 1);
+    }
+  }
+  return groups.sort((a, b) => b.score - a.score ||
+    String(a.book.title || "").localeCompare(String(b.book.title || ""), "bn"))
+    .map((group) => group.book);
+}
+
+async function runSearch(query) {
+  if (!results || !statusEl) return;
+  const thisSearch = ++searchSequence;
+  const title = $("#resultsTitle");
+  if (title) title.textContent = "Search results";
   updateStatus("Searching across four libraries...");
-
-  results.innerHTML =
-    '<article class="welcome">Searching...</article>';
-
+  results.innerHTML = '<article class="welcome">Searching...</article>';
   currentBooks = [];
 
   const providers = [
@@ -408,52 +505,28 @@ async function runSearch(query) {
     ["Project Gutenberg", searchGutenberg],
     ["Google Books", searchGoogleBooks]
   ];
-
-  const allBooks = [];
-  const seenIdentifiers = new Set();
+  const collectedBooks = [];
   const selectedLanguage = $("#language")?.value || "";
-
   let completed = 0;
   let failed = 0;
 
   const jobs = providers.map(async ([name, searchFunction]) => {
     try {
       const books = await searchFunction(query);
-
       if (thisSearch !== searchSequence) return;
-
       for (const book of books) {
-        if (
-          selectedLanguage &&
-          !book.languages.includes(selectedLanguage)
-        ) {
-          continue;
-        }
-
-        const duplicateKeys = getBookDuplicateKeys(book);
-        const isDuplicate = duplicateKeys.some((key) =>
-          seenIdentifiers.has(key)
-        );
-
-        if (!isDuplicate) {
-          duplicateKeys.forEach((key) => seenIdentifiers.add(key));
-          allBooks.push(book);
-        }
+        if (!selectedLanguage || book.languages.includes(selectedLanguage)) collectedBooks.push(book);
       }
-
     } catch (error) {
       failed++;
       console.warn(name + " search failed:", error);
-
     } finally {
       if (thisSearch === searchSequence) {
         completed++;
-
-        renderBooks(allBooks);
-
+        const rankedBooks = rankAndMergeBooks(collectedBooks, query);
+        renderBooks(rankedBooks);
         updateStatus(
-          `${allBooks.length} books found · ` +
-          `${completed}/4 sources checked` +
+          `${rankedBooks.length} books found · ${completed}/4 sources checked` +
           (failed ? ` · ${failed} unavailable` : "")
         );
       }
@@ -461,21 +534,16 @@ async function runSearch(query) {
   });
 
   await Promise.allSettled(jobs);
-
   if (thisSearch !== searchSequence) return;
+  const finalBooks = rankAndMergeBooks(collectedBooks, query);
+  renderBooks(finalBooks);
 
-  if (!allBooks.length) {
-    results.innerHTML =
-      '<article class="welcome">' +
-      "No results found. Try another title or author." +
-      "</article>";
-
+  if (!finalBooks.length) {
+    results.innerHTML = '<article class="welcome">No results found. Try another title or author.</article>';
     updateStatus(
-      failed === 4
-        ? "All sources are unavailable. Check your connection."
-        : selectedLanguage
-          ? "No matching books found for the selected language."
-          : "Search completed. No matching books found."
+      failed === 4 ? "All sources are unavailable. Check your connection." :
+      selectedLanguage ? "No matching books found for the selected language." :
+      "Search completed. No matching books found."
     );
   }
 }
