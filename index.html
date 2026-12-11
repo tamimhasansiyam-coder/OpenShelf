@@ -9,7 +9,7 @@
   <meta name="description" content="OpenShelf — discover and read books from open digital libraries.">
 
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./styles.css?v=4">
+  <link rel="stylesheet" href="./styles.css?v=5">
 
   <title>OpenShelf — Open Digital Library</title>
 </head>
@@ -86,8 +86,11 @@
 
     <section class="shelf">
       <div>
-        <h2>My Shelf</h2>
-        <p>Bookmarks and offline files stay on this device.</p>
+        <div class="shelf-heading">
+          <h2>My Shelf</h2>
+          <span id="shelfCount" class="shelf-count" aria-live="polite">0 books</span>
+        </div>
+        <p>Saved bookmarks stay on this device.</p>
       </div>
 
       <div id="shelf" class="shelfitems">
@@ -107,7 +110,7 @@
     <div id="detailBody"></div>
   </dialog>
 
-  <script src="./app.js?v=4" defer></script>
+  <script src="./app.js?v=5" defer></script>
 
 </body>
 </html>
