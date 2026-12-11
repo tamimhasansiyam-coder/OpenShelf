@@ -398,7 +398,7 @@ function transliterateBengali(value) {
     "ক":"k","খ":"kh","গ":"g","ঘ":"gh","ঙ":"ng","চ":"ch","ছ":"chh","জ":"j","ঝ":"jh","ঞ":"n",
     "ট":"ṭ","ঠ":"ṭh","ড":"ḍ","ঢ":"ḍh","ণ":"ṇ","ত":"t","থ":"th","দ":"d","ধ":"dh","ন":"n",
     "প":"p","ফ":"ph","ব":"b","ভ":"bh","ম":"m","য":"j","য়":"y","র":"r","ল":"l","শ":"sh","ষ":"ṣ","স":"s","হ":"h",
-    "ড়":"ṛ","ঢ়":"ṛh","ং":"ng","ঃ":"h","ঁ":"n","ৎ":"t","্":""
+    "ড়":"ṛ","ঢ়":"ṛh","ং":"ng","ঃ":"h","ঁ":"n","ৎ":"t","্":""
   };
   return Array.from(String(value ?? "").normalize("NFC"))
     .map((char) => map[char] ?? char).join("").replace(/\s+/g, " ").trim().toLocaleLowerCase();
@@ -470,10 +470,22 @@ function mergeBookRecords(preferred, incoming) {
   return merged;
 }
 
+function compareRankedBooks(a, b) {
+  const sourcePriority = {
+    "Internet Archive": 0,
+    "Project Gutenberg": 1,
+    "Open Library": 2,
+    "Google Books": 3
+  };
+  return b.score - a.score ||
+    String(a.book.title || "").localeCompare(String(b.book.title || ""), "bn") ||
+    (sourcePriority[a.book.source] ?? 99) - (sourcePriority[b.book.source] ?? 99) ||
+    String(a.book.id || "").localeCompare(String(b.book.id || ""));
+}
+
 function rankAndMergeBooks(books, query) {
   const ranked = books.map((book) => ({ book, score: scoreBook(book, query) }))
-    .sort((a, b) => b.score - a.score ||
-      String(a.book.title || "").localeCompare(String(b.book.title || ""), "bn"));
+    .sort(compareRankedBooks);
   const groups = [];
 
   for (const entry of ranked) {
@@ -495,8 +507,7 @@ function rankAndMergeBooks(books, query) {
       groups.splice(groups.indexOf(extra), 1);
     }
   }
-  return groups.sort((a, b) => b.score - a.score ||
-    String(a.book.title || "").localeCompare(String(b.book.title || ""), "bn"))
+  return groups.sort(compareRankedBooks)
     .map((group) => group.book);
 }
 
