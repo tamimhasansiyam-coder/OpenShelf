@@ -38,8 +38,54 @@ function escapeHTML(value) {
 function normalize(source, items) {
   return items.map((item) => ({
     ...item,
-    source
+    source,
+    languages: normalizeLanguages(item.languages)
   }));
+}
+
+function normalizeLanguages(value) {
+  const values = Array.isArray(value) ? value : [value];
+  const languages = new Set();
+
+  for (const entry of values) {
+    const language = String(entry || "").trim().toLowerCase();
+
+    if (
+      language === "eng" ||
+      language === "en" ||
+      language.startsWith("en-") ||
+      language.includes("english")
+    ) {
+      languages.add("eng");
+    } else if (
+      language === "ben" ||
+      language === "bn" ||
+      language.startsWith("bn-") ||
+      language.includes("bengali") ||
+      language.includes("bangla")
+    ) {
+      languages.add("ben");
+    }
+  }
+
+  return [...languages];
+}
+
+function getBookDuplicateKeys(book) {
+  const keys = new Set();
+  const isbnValues = Array.isArray(book.isbn)
+    ? book.isbn
+    : [book.isbn];
+
+  for (const value of isbnValues) {
+    const isbn = String(value || "").replace(/[^0-9X]/gi, "").toUpperCase();
+    if (isbn) keys.add("isbn:" + isbn);
+  }
+
+  const archiveId = String(book.archiveId || "").trim().toLowerCase();
+  if (archiveId) keys.add("ia:" + archiveId);
+
+  return [...keys];
 }
 
 async function fetchJSON(url, timeout = 20000) {
@@ -102,7 +148,7 @@ async function searchArchive(query) {
   const url =
     "https://archive.org/advancedsearch.php?q=" +
     encodeURIComponent(searchQuery) +
-    "&fl[]=identifier,title,creator,year,description" +
+    "&fl[]=identifier,title,creator,year,description,language,isbn" +
     "&rows=25&page=1&output=json";
 
   const data = await fetchJSON(url);
@@ -118,6 +164,8 @@ async function searchArchive(query) {
       year: item.year || "",
       id: item.identifier || "",
       archiveId: item.identifier || "",
+      isbn: item.isbn || [],
+      languages: item.language || [],
       description: Array.isArray(item.description)
         ? item.description.join(" ")
         : item.description || "",
@@ -153,6 +201,8 @@ async function searchOpenLibrary(query) {
       year: item.first_publish_year || "",
       id: item.key || "",
       archiveId: item.ia?.[0] || "",
+      isbn: item.isbn || [],
+      languages: item.language || [],
       cover: item.cover_i
         ? "https://covers.openlibrary.org/b/id/" +
           item.cover_i + "-M.jpg"
@@ -185,6 +235,8 @@ async function searchGutenberg(query) {
         .join(", "),
       year: "",
       id: item.id,
+      isbn: item.isbn || [],
+      languages: item.languages || [],
       cover: item.formats?.["image/jpeg"] || "",
       link:
         "https://www.gutenberg.org/ebooks/" + item.id,
@@ -219,6 +271,10 @@ async function searchGoogleBooks(query) {
       year: item.volumeInfo?.publishedDate || "",
       id: item.id,
       googleId: item.id,
+      isbn: (item.volumeInfo?.industryIdentifiers || [])
+        .map((identifier) => identifier.identifier)
+        .filter(Boolean),
+      languages: item.volumeInfo?.language || "",
       cover:
         item.volumeInfo?.imageLinks?.thumbnail || "",
       link: item.volumeInfo?.infoLink || "",
@@ -354,7 +410,8 @@ async function runSearch(query) {
   ];
 
   const allBooks = [];
-  const seen = new Set();
+  const seenIdentifiers = new Set();
+  const selectedLanguage = $("#language")?.value || "";
 
   let completed = 0;
   let failed = 0;
@@ -366,13 +423,20 @@ async function runSearch(query) {
       if (thisSearch !== searchSequence) return;
 
       for (const book of books) {
-        const key =
-          (book.title || "").toLowerCase().trim() +
-          "|" +
-          (book.author || "").toLowerCase().trim();
+        if (
+          selectedLanguage &&
+          !book.languages.includes(selectedLanguage)
+        ) {
+          continue;
+        }
 
-        if (!seen.has(key)) {
-          seen.add(key);
+        const duplicateKeys = getBookDuplicateKeys(book);
+        const isDuplicate = duplicateKeys.some((key) =>
+          seenIdentifiers.has(key)
+        );
+
+        if (!isDuplicate) {
+          duplicateKeys.forEach((key) => seenIdentifiers.add(key));
           allBooks.push(book);
         }
       }
@@ -409,7 +473,9 @@ async function runSearch(query) {
     updateStatus(
       failed === 4
         ? "All sources are unavailable. Check your connection."
-        : "Search completed. No matching books found."
+        : selectedLanguage
+          ? "No matching books found for the selected language."
+          : "Search completed. No matching books found."
     );
   }
 }
