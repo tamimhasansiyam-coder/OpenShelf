@@ -714,19 +714,21 @@ function openDatabase() {
 // ==========================================
 
 async function saveBook(book) {
+  if (!book || !book.source || !book.id) {
+    updateShelfMessage("This book cannot be saved because its catalog ID is missing.", true);
+    return;
+  }
+
   try {
     const db = await openDatabase();
-
-    const transaction = db.transaction(
-      "saved",
-      "readwrite"
-    );
+    const transaction = db.transaction("saved", "readwrite");
 
     transaction.objectStore("saved").put({
       key: book.source + "|" + book.id,
-      title: book.title,
-      author: book.author,
-      link: book.link,
+      title: book.title || "Untitled",
+      author: book.author || "",
+      link: book.link || "",
+      cover: book.cover || "",
       source: book.source
     });
 
@@ -738,13 +740,91 @@ async function saveBook(book) {
 
     transaction.onerror = () => {
       db.close();
-      alert("বইটি Save করা যায়নি। আবার চেষ্টা করো।");
+      updateShelfMessage("Could not save this book. Check device storage and try again.", true);
     };
 
+    transaction.onabort = () => {
+      db.close();
+      updateShelfMessage("Saving was interrupted. Please try again.", true);
+    };
   } catch (error) {
     console.error("Save failed:", error);
-    alert("Saved books খুলতে সমস্যা হয়েছে।");
+    updateShelfMessage("My Shelf could not be opened. Check browser storage settings.", true);
   }
+}
+
+// ==========================================
+// REMOVE SAVED BOOK
+// ==========================================
+
+async function removeSavedBook(key, title) {
+  if (!key || !window.confirm("Remove “" + (title || "this book") + "” from My Shelf?")) {
+    return;
+  }
+
+  try {
+    const db = await openDatabase();
+    const transaction = db.transaction("saved", "readwrite");
+
+    transaction.objectStore("saved").delete(key);
+
+    transaction.oncomplete = () => {
+      db.close();
+      loadShelf();
+      updateStatus("Book removed from My Shelf.");
+    };
+
+    transaction.onerror = () => {
+      db.close();
+      updateShelfMessage("Could not remove this book. Please try again.", true);
+    };
+
+    transaction.onabort = () => {
+      db.close();
+      updateShelfMessage("Removing the book was interrupted.", true);
+    };
+  } catch (error) {
+    console.error("Remove saved book failed:", error);
+    updateShelfMessage("My Shelf could not be updated. Please try again.", true);
+  }
+}
+
+// ==========================================
+// MY SHELF HELPERS
+// ==========================================
+
+function updateShelfMessage(message, isError = false) {
+  const shelf = $("#shelf");
+  if (!shelf) return;
+
+  shelf.innerHTML = '<p class="' + (isError ? "shelf-error" : "shelf-empty") + '" role="status">' +
+    escapeHTML(message) + "</p>";
+}
+
+function createShelfCard(book) {
+  const cover = book.cover
+    ? '<div class="shelf-cover"><img loading="lazy" src="' +
+      escapeHTML(book.cover) + '" alt="" onerror="this.parentElement.textContent=\'O\';"></div>'
+    : '<div class="shelf-cover" aria-hidden="true">O</div>';
+
+  const sourceLink = /^https:\/\//i.test(book.link || "")
+    ? '<a href="' + escapeHTML(book.link) + '" target="_blank" rel="noopener noreferrer">Source record</a>'
+    : "";
+
+  return '<article class="shelf-card">' +
+    cover +
+    '<div class="shelf-info">' +
+      '<h3 class="shelf-title">' + escapeHTML(book.title || "Untitled") + '</h3>' +
+      '<p class="shelf-author">' + escapeHTML(book.author || "Author unavailable") + '</p>' +
+      '<p class="shelf-source">' + escapeHTML(book.source || "Unknown source") + '</p>' +
+      '<div class="shelf-actions">' +
+        sourceLink +
+        '<button class="shelf-remove" type="button" data-remove-key="' +
+          escapeHTML(book.key) + '" data-remove-title="' + escapeHTML(book.title || "this book") +
+          '" aria-label="Remove ' + escapeHTML(book.title || "book") + ' from My Shelf">Remove</button>' +
+      '</div>' +
+    '</div>' +
+  '</article>';
 }
 
 // ==========================================
@@ -753,49 +833,52 @@ async function saveBook(book) {
 
 async function loadShelf() {
   const shelf = $("#shelf");
+  const count = $("#shelfCount");
 
   if (!shelf) return;
 
   try {
     const db = await openDatabase();
-
-    const transaction = db.transaction(
-      "saved",
-      "readonly"
-    );
-
-    const request = transaction
-      .objectStore("saved")
-      .getAll();
+    const transaction = db.transaction("saved", "readonly");
+    const request = transaction.objectStore("saved").getAll();
 
     request.onsuccess = () => {
-      const books = request.result || [];
+      const books = (request.result || []).sort((a, b) =>
+        String(a.title || "").localeCompare(String(b.title || ""), undefined, { sensitivity: "base" })
+      );
+
+      if (count) {
+        count.textContent = books.length + (books.length === 1 ? " book" : " books");
+      }
 
       shelf.innerHTML = books.length
-        ? books.map((book) => `
-            <a
-              class="shelfitem"
-              target="_blank"
-              rel="noopener noreferrer"
-              href="${escapeHTML(book.link || "#")}"
-            >
-              ${escapeHTML(book.title)}
-              ·
-              ${escapeHTML(book.source)}
-            </a>
-          `).join("")
-        : '<p class="muted">No saved books yet.</p>';
+        ? books.map(createShelfCard).join("")
+        : '<p class="shelf-empty">Your shelf is empty. Save a book from the search results to keep it here.</p>';
+
+      shelf.querySelectorAll("[data-remove-key]").forEach((button) => {
+        button.addEventListener("click", () => {
+          removeSavedBook(button.dataset.removeKey, button.dataset.removeTitle);
+        });
+      });
 
       db.close();
     };
 
     request.onerror = () => {
-      console.warn("Could not load saved books.");
       db.close();
+      console.error("Could not load saved books:", request.error);
+      updateShelfMessage("Saved books could not be loaded. Check browser storage permissions and reload.", true);
+      if (count) count.textContent = "— books";
     };
 
+    transaction.onabort = () => {
+      db.close();
+      updateShelfMessage("My Shelf could not be read. Please reload the page.", true);
+    };
   } catch (error) {
-    console.warn("Shelf could not be loaded:", error);
+    console.error("Shelf could not be loaded:", error);
+    updateShelfMessage("My Shelf is unavailable in this browser. Check storage settings.", true);
+    if (count) count.textContent = "— books";
   }
 }
 
