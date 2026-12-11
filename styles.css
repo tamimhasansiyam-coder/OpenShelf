@@ -37,3 +37,8 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 .shelfitems button:focus-visible,.shelfitems a:focus-visible{outline:2px solid var(--gold2);outline-offset:3px}
 @media(max-width:650px){.shelfitems{grid-template-columns:1fr;gap:10px}.shelf-card{padding:11px}.shelf-remove,.shelf-actions a{min-height:44px}}
 @media(prefers-reduced-motion:reduce){.shelf-card,.shelf-actions a,.shelf-remove{transition:none}}
+
+
+.reader-notice{margin:12px 0;padding:12px;border:1px solid #8a6d3b;border-radius:10px;background:#332b1b;color:#f0dcae;font-size:13px;line-height:1.7}
+.reader-notice a{display:inline-block;margin-left:6px;color:#f0d9a8;font-weight:700}
+.reader-notice[hidden]{display:none}
