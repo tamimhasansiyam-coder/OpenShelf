@@ -42,3 +42,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 .reader-notice{margin:12px 0;padding:12px;border:1px solid #8a6d3b;border-radius:10px;background:#332b1b;color:#f0dcae;font-size:13px;line-height:1.7}
 .reader-notice a{display:inline-block;margin-left:6px;color:#f0d9a8;font-weight:700}
 .reader-notice[hidden]{display:none}
+
+
+/* Ensure native controls render Bengali glyphs using the page font. */
+input,button,select{font-family:inherit}
