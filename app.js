@@ -527,9 +527,8 @@ async function findArchivePdf(identifier) {
     throw new Error("Restricted item");
   }
 
-  const files = data.files || [];
-
-  const pdf = files.find((file) => {
+  const files = Array.isArray(data.files) ? data.files : [];
+  const candidates = files.filter((file) => {
     const name = String(file.name || "").toLowerCase();
     const format = String(file.format || "").toLowerCase();
 
@@ -542,6 +541,20 @@ async function findArchivePdf(identifier) {
       file.encrypted !== "true"
     );
   });
+
+  candidates.sort((a, b) => {
+    const sizeA = Number(a.size);
+    const sizeB = Number(b.size);
+    const validA = Number.isFinite(sizeA) && sizeA > 0;
+    const validB = Number.isFinite(sizeB) && sizeB > 0;
+
+    if (validA && validB) return sizeA - sizeB;
+    if (validA) return -1;
+    if (validB) return 1;
+    return String(a.name || "").localeCompare(String(b.name || ""));
+  });
+
+  const pdf = candidates[0];
 
   if (!pdf) {
     throw new Error("No accessible PDF found");
@@ -577,6 +590,13 @@ function createProxyUrl(originalUrl) {
 
 async function openBookReader(book) {
   const button = $("#openReaderButton");
+  const notice = $("#readerNotice");
+
+  if (notice) {
+    notice.hidden = true;
+    notice.textContent = "";
+    notice.replaceChildren();
+  }
 
   if (button) {
     button.disabled = true;
@@ -589,11 +609,9 @@ async function openBookReader(book) {
 
     if (book.pdfUrl) {
       pdfUrl = book.pdfUrl;
-
     } else if (book.archiveId) {
       pdfUrl = await findArchivePdf(book.archiveId);
       pdfSource = "Internet Archive";
-
     } else {
       throw new Error("No direct PDF available");
     }
@@ -605,11 +623,9 @@ async function openBookReader(book) {
     }
 
     const host = parsed.hostname.toLowerCase();
-
     const isArchive =
       host === "archive.org" ||
       host.endsWith(".archive.org");
-
     const isGutenberg =
       host === "gutenberg.org" ||
       host.endsWith(".gutenberg.org");
@@ -637,14 +653,24 @@ async function openBookReader(book) {
 
     window.location.href =
       "./reader.html?" + params.toString();
-
   } catch (error) {
     console.warn("Reader error:", error);
 
-    alert(
-      "এই বইটির জন্য সরাসরি ও অনুমোদিত PDF পাওয়া যায়নি। " +
-      "বইটির মূল তথ্য দেখতে Source record ব্যবহার করতে পারো।"
-    );
+    if (notice) {
+      notice.textContent =
+        "এই বইটির জন্য সরাসরি PDF পাওয়া যায়নি। মূল উৎসে বইটি খুলে দেখতে পারো। ";
+
+      if (book.link && /^https:\/\//i.test(book.link)) {
+        const link = document.createElement("a");
+        link.href = book.link;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = "Open at Source";
+        notice.appendChild(link);
+      }
+
+      notice.hidden = false;
+    }
 
     if (button) {
       button.disabled = false;
@@ -693,6 +719,8 @@ function showBookDetails(book) {
       OpenShelf-এর নিজস্ব PDF Reader-এ বই খোলার চেষ্টা করা হবে।
       DRM বা ধার নেওয়ার সীমাবদ্ধতা বাইপাস করা হয় না।
     </div>
+
+    <p id="readerNotice" class="reader-notice" role="status" hidden></p>
 
     <div class="actions">
 
