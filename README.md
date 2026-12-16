@@ -53,7 +53,9 @@ The engine searches sources in a defined order. Google Books is queried last and
 |---|---|
 | `openshelf-engine.mjs` | Discovery, normalization, matching, and report-generation engine |
 | `books.csv` | Example input catalog |
-| `.github/workflows/` | GitHub Actions workflow configuration, if present in this repository |
+| `test/engine.test.mjs` | Automated unit tests for normalization, matching, and CSV parsing |
+| `.github/workflows/test.yml` | Runs syntax checks and unit tests on pushes and pull requests |
+| `.github/workflows/coverage.yml` | Manually triggered integrated discovery workflow |
 
 Generated result files are written to the working directory when the engine runs.
 
@@ -91,6 +93,16 @@ The engine writes these files into the current working directory:
 - `review-possible.csv` — Possible candidates for human review.
 
 A run exits with a non-zero status if every attempted source fails. Individual source errors are reported in the coverage data and console output.
+
+### Run automated tests
+
+The unit tests use Node.js's built-in test runner and do not make network requests:
+
+```bash
+node --test
+```
+
+GitHub Actions runs the same tests automatically on pushes to `main` and on pull requests.
 
 ## Input CSV
 
